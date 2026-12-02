@@ -29,6 +29,18 @@ pub async fn pty_open(
     if lock(&state.pty)?.is_some() {
         return Err("Ya hay una sesión de terminal abierta".to_string());
     }
+    if !crate::rootfs::rootfs_ready(&state.proot.rootfs_dir) {
+        return Err(
+            "El rootfs Ubuntu aún no está listo. Espera a que termine la extracción o pulsa Reintentar."
+                .to_string(),
+        );
+    }
+    if !state.proot.proot_bin.is_file() {
+        return Err(format!(
+            "No se encontró PRoot en {}",
+            state.proot.proot_bin.display()
+        ));
+    }
     let proot = state.proot.clone();
     let session: PtySession = tauri::async_runtime::spawn_blocking(move || proot.spawn_pty(cols, rows))
         .await

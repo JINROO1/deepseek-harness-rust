@@ -169,6 +169,12 @@ fn join_guest_path(dir: &str, name: &str) -> String {
 /// Lista un directorio del rootfs.
 #[tauri::command]
 pub async fn rootfs_list(state: State<'_, AppState>, path: String) -> Result<Vec<FileEntry>, String> {
+    if !rootfs::rootfs_ready(&state.proot.rootfs_dir) {
+        return Err(
+            "El rootfs Ubuntu aún no está listo. Pulsa «Reintentar» en la barra superior."
+                .to_string(),
+        );
+    }
     let dir = resolve_rootfs_path(&state.proot.rootfs_dir, &path)?;
     let read = std::fs::read_dir(&dir).map_err(|e| format!("No se pudo leer {path}: {e}"))?;
     let mut entries = Vec::new();
@@ -261,23 +267,28 @@ fn system_prompt(settings: &Settings) -> String {
     )
 }
 
-/// Envía un mensaje al agente (DeepSeek) y devuelve la respuesta.
+/// Envía un mensaje al agente (proveedor activo) y devuelve la respuesta.
 #[tauri::command]
 pub async fn agent_chat(state: State<'_, AppState>, message: String) -> Result<String, String> {
     let settings = state.settings.lock().await.clone();
-    if settings.api_key.trim().is_empty() {
-        return Err("Configura la API key de DeepSeek en la pestaña Ajustes.".to_string());
+    let provider = settings.active_provider();
+    if provider.api_key.trim().is_empty() && !provider.base_url.contains("127.0.0.1") {
+        return Err(format!(
+            "Configura la API key de {} en la pestaña Ajustes.",
+            provider.name
+        ));
     }
     let signature = format!(
-        "{}|{}|{}|{}",
-        settings.api_key, settings.base_url, settings.model, settings.preset
+        "{}|{}|{}|{}|{}",
+        provider.id, provider.api_key, provider.base_url, provider.model, settings.preset
     );
 
     let mut guard = state.agent.lock().await;
     if guard.as_ref().map(|entry| entry.signature.as_str()) != Some(signature.as_str()) {
-        let client = DeepSeekClient::new(settings.api_key.clone()).with_base_url(settings.base_url.clone());
+        let client =
+            DeepSeekClient::new(provider.api_key.clone()).with_base_url(provider.base_url.clone());
         let config = AgentConfig {
-            model: settings.model.clone(),
+            model: provider.model.clone(),
             preset: parse_preset(&settings.preset),
             max_turns: 12,
         };

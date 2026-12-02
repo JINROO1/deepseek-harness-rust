@@ -220,11 +220,23 @@
     <section id="tab-settings" class="tab">
       <form class="settings-form" onsubmit="saveSettings(event)">
         <div class="field">
-          <label for="s-key">DeepSeek API Key</label>
+          <label for="s-provider">Proveedor de IA activo</label>
+          <div style="display:flex;gap:8px;">
+            <select id="s-provider" style="flex:1" onchange="selectProvider(this.value)"></select>
+            <button type="button" class="secondary" onclick="addProvider()">+ Nuevo</button>
+            <button type="button" class="secondary" onclick="removeProvider()">Eliminar</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="s-name">Nombre del proveedor</label>
+          <input id="s-name" type="text" placeholder="DeepSeek / OpenAI / Ollama…" />
+        </div>
+        <div class="field">
+          <label for="s-key">API Key</label>
           <input id="s-key" type="password" placeholder="sk-..." />
         </div>
         <div class="field">
-          <label for="s-url">Base URL</label>
+          <label for="s-url">Base URL (compatible OpenAI /chat/completions)</label>
           <input id="s-url" type="url" placeholder="https://api.deepseek.com/v1" />
         </div>
         <div class="field">
@@ -296,37 +308,42 @@
       const banner = document.getElementById('setup-banner');
       const text = document.getElementById('setup-text');
       const retry = document.getElementById('setup-retry');
+      const badge = document.getElementById('env-badge');
       banner.classList.add('visible');
       retry.style.display = 'none';
       text.textContent = 'Preparando entorno Linux…';
+      badge.textContent = 'Extrayendo rootfs…';
+      badge.className = 'badge warn';
       try {
         const st = await invoke('env_setup');
         updateEnvBadge(st);
         banner.classList.remove('visible');
       } catch (err) {
+        badge.textContent = 'Error entorno';
+        badge.className = 'badge err';
         text.textContent = 'Error al preparar el entorno: ' + err;
         retry.style.display = 'inline-block';
       }
     }
 
     async function initEnv() {
-      await listen('setup-progress', e => {
-        document.getElementById('setup-text').textContent = String(e.payload);
-      });
-      await listen('pty-output', e => {
-        const out = document.getElementById('term-out');
-        out.textContent += String(e.payload);
-        if (out.textContent.length > 100000) {
-          out.textContent = out.textContent.slice(-80000);
-        }
-        out.scrollTop = out.scrollHeight;
-      });
-      await listen('pty-exit', () => {
-        ptyConnected = false;
-        document.getElementById('term-toggle').textContent = 'Conectar';
-        document.getElementById('term-out').textContent += '\n[Sesión terminada]\n';
-      });
       try {
+        await listen('setup-progress', e => {
+          document.getElementById('setup-text').textContent = String(e.payload);
+        });
+        await listen('pty-output', e => {
+          const out = document.getElementById('term-out');
+          out.textContent += String(e.payload);
+          if (out.textContent.length > 100000) {
+            out.textContent = out.textContent.slice(-80000);
+          }
+          out.scrollTop = out.scrollHeight;
+        });
+        await listen('pty-exit', () => {
+          ptyConnected = false;
+          document.getElementById('term-toggle').textContent = 'Conectar';
+          document.getElementById('term-out').textContent += '\n[Sesión terminada]\n';
+        });
         const st = await invoke('env_status');
         updateEnvBadge(st);
         if (!st.rootfs_ready) {
@@ -336,6 +353,9 @@
         const badge = document.getElementById('env-badge');
         badge.textContent = 'Error';
         badge.className = 'badge err';
+        document.getElementById('setup-banner').classList.add('visible');
+        document.getElementById('setup-text').textContent = 'Error inicializando: ' + err;
+        document.getElementById('setup-retry').style.display = 'inline-block';
       }
     }
 
@@ -507,13 +527,71 @@
       }
     });
 
+    let currentSettings = null;
+
+    function renderProviders() {
+      if (!currentSettings) return;
+      const sel = document.getElementById('s-provider');
+      sel.innerHTML = '';
+      for (const p of currentSettings.providers) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.name;
+        if (p.id === currentSettings.active_provider_id) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      const active = currentSettings.providers.find(p => p.id === currentSettings.active_provider_id) || currentSettings.providers[0];
+      if (active) {
+        document.getElementById('s-name').value = active.name || '';
+        document.getElementById('s-key').value = active.api_key || '';
+        document.getElementById('s-url').value = active.base_url || '';
+        document.getElementById('s-model').value = active.model || '';
+      }
+      document.getElementById('s-preset').value = currentSettings.preset || 'standard';
+    }
+
+    function syncActiveProviderFields() {
+      if (!currentSettings) return;
+      const active = currentSettings.providers.find(p => p.id === currentSettings.active_provider_id);
+      if (!active) return;
+      active.name = document.getElementById('s-name').value.trim() || active.name;
+      active.api_key = document.getElementById('s-key').value.trim();
+      active.base_url = document.getElementById('s-url').value.trim() || 'https://api.deepseek.com/v1';
+      active.model = document.getElementById('s-model').value.trim() || 'deepseek-chat';
+    }
+
+    function selectProvider(id) {
+      syncActiveProviderFields();
+      currentSettings.active_provider_id = id;
+      renderProviders();
+    }
+
+    function addProvider() {
+      if (!currentSettings) return;
+      syncActiveProviderFields();
+      const id = 'custom-' + Date.now();
+      currentSettings.providers.push({
+        id,
+        name: 'Personalizado',
+        base_url: 'https://api.openai.com/v1',
+        api_key: '',
+        model: 'gpt-4o-mini',
+      });
+      currentSettings.active_provider_id = id;
+      renderProviders();
+    }
+
+    function removeProvider() {
+      if (!currentSettings || currentSettings.providers.length <= 1) return;
+      currentSettings.providers = currentSettings.providers.filter(p => p.id !== currentSettings.active_provider_id);
+      currentSettings.active_provider_id = currentSettings.providers[0].id;
+      renderProviders();
+    }
+
     async function loadSettings() {
       try {
-        const s = await invoke('get_settings');
-        document.getElementById('s-key').value = s.api_key || '';
-        document.getElementById('s-url').value = s.base_url || 'https://api.deepseek.com/v1';
-        document.getElementById('s-model').value = s.model || 'deepseek-chat';
-        document.getElementById('s-preset').value = s.preset || 'standard';
+        currentSettings = await invoke('get_settings');
+        renderProviders();
       } catch (_) {}
     }
 
@@ -521,14 +599,11 @@
       ev.preventDefault();
       const msg = document.getElementById('settings-msg');
       try {
-        await invoke('save_settings', {
-          settings: {
-            api_key: document.getElementById('s-key').value.trim(),
-            base_url: document.getElementById('s-url').value.trim() || 'https://api.deepseek.com/v1',
-            model: document.getElementById('s-model').value.trim() || 'deepseek-chat',
-            preset: document.getElementById('s-preset').value,
-          }
-        });
+        if (!currentSettings) await loadSettings();
+        syncActiveProviderFields();
+        currentSettings.preset = document.getElementById('s-preset').value;
+        await invoke('save_settings', { settings: currentSettings });
+        renderProviders();
         msg.textContent = 'Ajustes guardados.';
       } catch (err) {
         msg.textContent = 'Error: ' + err;
