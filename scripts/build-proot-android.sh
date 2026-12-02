@@ -61,7 +61,7 @@ make -j"$(nproc)" -f GNUmakefile \
   OBJDUMP="$OBJDUMP" \
   PROOT_WITH_LIBANDROID_SHMEM=true \
   PROOT_UNBUNDLE_LOADER="/data/data/com.dsh.mobile/lib" \
-  CPPFLAGS="-D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -DARG_MAX=131072 -DVERSION=\\\"5.1.107.104\\\" -I. -I$WORK/sysroot/include" \
+  CPPFLAGS="-D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -DARG_MAX=131072 -DVERSION=\\\"5.1.107.104\\\" -DWITH_LIBANDROID_SHMEM -DPROOT_UNBUNDLE_LOADER=\\\"/data/data/com.dsh.mobile/lib\\\" -I. -I$WORK/sysroot/include" \
   CFLAGS="-Wall -Wextra -O2 -Wno-implicit-function-declaration -Wno-incompatible-function-pointer-types" \
   LDFLAGS="-L$WORK/sysroot/lib -ltalloc -landroid-shmem -llog -landroid -Wl,-z,noexecstack -Wl,-z,max-page-size=16384"
 
