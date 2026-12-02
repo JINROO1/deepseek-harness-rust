@@ -1,0 +1,301 @@
+//! Comandos de Tauri expuestos a la UI móvil (`window.__TAURI__.core.invoke`).
+
+use crate::settings::Settings;
+use crate::{rootfs, AppState};
+use dsh_agent::{Agent, AgentConfig};
+use dsh_core::{PluginManifest, Preset};
+use dsh_llm::DeepSeekClient;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter, State};
+
+/// Estado del entorno Linux (rootfs + PRoot) para la barra de estado de la UI.
+#[derive(Serialize)]
+pub struct EnvStatus {
+    ready: bool,
+    rootfs_ready: bool,
+    proot_ready: bool,
+    loader_ready: bool,
+    rootfs_dir: String,
+    proot_bin: String,
+    loader_bin: Option<String>,
+    native_lib_dir: Option<String>,
+    plugins_dir: String,
+    version: String,
+}
+
+impl EnvStatus {
+    fn from_state(state: &AppState) -> Self {
+        let rootfs_ready = rootfs::rootfs_ready(&state.proot.rootfs_dir);
+        let proot_ready = state.proot.proot_bin.is_file();
+        let loader_ready = state
+            .proot
+            .loader_bin
+            .as_ref()
+            .map(|path| path.is_file())
+            .unwrap_or(false);
+        Self {
+            ready: rootfs_ready && proot_ready && loader_ready,
+            rootfs_ready,
+            proot_ready,
+            loader_ready,
+            rootfs_dir: state.proot.rootfs_dir.to_string_lossy().into_owned(),
+            proot_bin: state.proot.proot_bin.to_string_lossy().into_owned(),
+            loader_bin: state
+                .proot
+                .loader_bin
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+            native_lib_dir: state
+                .native_lib_dir
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+            plugins_dir: state.plugins_dir.to_string_lossy().into_owned(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+        }
+    }
+}
+
+#[tauri::command]
+pub fn env_status(state: State<'_, AppState>) -> EnvStatus {
+    EnvStatus::from_state(&state)
+}
+
+/// Prepara el entorno: extrae el rootfs y copia los plugins incluidos en el APK.
+#[tauri::command]
+pub async fn env_setup(app: AppHandle, state: State<'_, AppState>) -> Result<EnvStatus, String> {
+    let rootfs_dir = state.proot.rootfs_dir.clone();
+    let tmp_dir = state.proot.tmp_dir.clone();
+    let plugins_dir = state.plugins_dir.clone();
+    let emitter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        rootfs::ensure_rootfs(&rootfs_dir, &tmp_dir, &|msg| {
+            let _ = emitter.emit("setup-progress", msg);
+        })?;
+        rootfs::ensure_plugins(&plugins_dir, &|msg| {
+            let _ = emitter.emit("setup-progress", msg);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(EnvStatus::from_state(&state))
+}
+
+#[derive(Serialize)]
+pub struct ExecOutput {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+/// Ejecuta un programa dentro del rootfs (sin PTY) y devuelve su salida.
+#[tauri::command]
+pub async fn proot_exec(
+    state: State<'_, AppState>,
+    program: String,
+    args: Vec<String>,
+) -> Result<ExecOutput, String> {
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut cmd = state.proot.build_command(&program, &refs);
+    let out = cmd
+        .output()
+        .await
+        .map_err(|e| format!("No se pudo ejecutar {}: {e}", state.proot.proot_bin.display()))?;
+    Ok(ExecOutput {
+        code: out.status.code(),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    })
+}
+
+/// Lista los plugins descubiertos en el directorio de plugins de la app.
+#[tauri::command]
+pub async fn list_plugins(state: State<'_, AppState>) -> Result<Vec<PluginManifest>, String> {
+    let mut host = state.plugin_host.lock().await;
+    host.discover_and_load().await.map_err(|e| e.to_string())
+}
+
+/// Devuelve el HTML de la UI declarada por un plugin (`ui_entry`).
+#[tauri::command]
+pub async fn plugin_ui(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    let host = state.plugin_host.lock().await;
+    let plugin = host
+        .get(&id)
+        .ok_or_else(|| format!("Plugin no encontrado: {id}"))?;
+    let entry = plugin
+        .manifest
+        .ui_entry
+        .as_deref()
+        .ok_or_else(|| format!("El plugin {id} no declara ui_entry"))?;
+    let mut relative = PathBuf::new();
+    for part in entry.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => return Err("ui_entry no puede salir del directorio del plugin".to_string()),
+            other => relative.push(other),
+        }
+    }
+    let file = plugin.root_dir.join(relative);
+    std::fs::read_to_string(&file)
+        .map_err(|e| format!("No se pudo leer {}: {e}", file.display()))
+}
+
+#[derive(Serialize)]
+pub struct FileEntry {
+    name: String,
+    path: String,
+    is_dir: bool,
+    is_symlink: bool,
+    size: u64,
+}
+
+/// Traduce una ruta del guest (`/etc/passwd`) a una ruta dentro del rootfs, sin permitir `..`.
+fn resolve_rootfs_path(rootfs: &Path, path: &str) -> Result<PathBuf, String> {
+    let mut out = rootfs.to_path_buf();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => return Err("Ruta no permitida".to_string()),
+            other => out.push(other),
+        }
+    }
+    Ok(out)
+}
+
+fn join_guest_path(dir: &str, name: &str) -> String {
+    format!("{}/{}", dir.trim_end_matches('/'), name)
+}
+
+/// Lista un directorio del rootfs.
+#[tauri::command]
+pub async fn rootfs_list(state: State<'_, AppState>, path: String) -> Result<Vec<FileEntry>, String> {
+    let dir = resolve_rootfs_path(&state.proot.rootfs_dir, &path)?;
+    let read = std::fs::read_dir(&dir).map_err(|e| format!("No se pudo leer {path}: {e}"))?;
+    let mut entries = Vec::new();
+    for item in read {
+        let item = item.map_err(|e| e.to_string())?;
+        let link_meta = std::fs::symlink_metadata(item.path()).ok();
+        let is_symlink = link_meta
+            .as_ref()
+            .map(|meta| meta.file_type().is_symlink())
+            .unwrap_or(false);
+        let meta = std::fs::metadata(item.path()).ok().or(link_meta);
+        let name = item.file_name().to_string_lossy().into_owned();
+        entries.push(FileEntry {
+            path: join_guest_path(&path, &name),
+            name,
+            is_dir: meta.as_ref().map(|meta| meta.is_dir()).unwrap_or(false),
+            is_symlink,
+            size: meta.as_ref().map(|meta| meta.len()).unwrap_or(0),
+        });
+    }
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(entries)
+}
+
+/// Lee un fichero de texto del rootfs (máximo 1 MiB).
+#[tauri::command]
+pub async fn rootfs_read(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    let file = resolve_rootfs_path(&state.proot.rootfs_dir, &path)?;
+    let meta = std::fs::metadata(&file).map_err(|e| format!("No se pudo abrir {path}: {e}"))?;
+    if meta.is_dir() {
+        return Err(format!("{path} es un directorio"));
+    }
+    if meta.len() > 1024 * 1024 {
+        return Err(format!("{path} es demasiado grande ({} bytes)", meta.len()));
+    }
+    let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Escribe un fichero de texto en el rootfs.
+#[tauri::command]
+pub async fn rootfs_write(
+    state: State<'_, AppState>,
+    path: String,
+    content: String,
+) -> Result<(), String> {
+    let file = resolve_rootfs_path(&state.proot.rootfs_dir, &path)?;
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&file, content).map_err(|e| format!("No se pudo guardar {path}: {e}"))
+}
+
+#[tauri::command]
+pub async fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
+    Ok(state.settings.lock().await.clone())
+}
+
+#[tauri::command]
+pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Result<(), String> {
+    crate::settings::save(&state.settings_path, &settings)?;
+    *state.settings.lock().await = settings;
+    Ok(())
+}
+
+fn parse_preset(name: &str) -> Preset {
+    match name {
+        "ptc" => Preset::Ptc,
+        "minimal" => Preset::Minimal,
+        "creative" => Preset::Creative,
+        _ => Preset::Standard,
+    }
+}
+
+fn system_prompt(settings: &Settings) -> String {
+    let style = match parse_preset(&settings.preset) {
+        Preset::Standard => "Responde de forma clara y equilibrada.",
+        Preset::Ptc => "Sé preciso y técnico: muestra comandos y pasos concretos.",
+        Preset::Minimal => "Responde con la mínima extensión posible.",
+        Preset::Creative => "Propón alternativas y soluciones creativas.",
+    };
+    format!(
+        "Eres DeepSeek Harness, un asistente que se ejecuta en un dispositivo Android dentro de un \
+         rootfs Ubuntu 24.04 (arm64) gestionado por PRoot. El usuario puede ejecutar comandos en la \
+         pestaña Terminal y explorar ficheros en la pestaña Archivos. {style}"
+    )
+}
+
+/// Envía un mensaje al agente (DeepSeek) y devuelve la respuesta.
+#[tauri::command]
+pub async fn agent_chat(state: State<'_, AppState>, message: String) -> Result<String, String> {
+    let settings = state.settings.lock().await.clone();
+    if settings.api_key.trim().is_empty() {
+        return Err("Configura la API key de DeepSeek en la pestaña Ajustes.".to_string());
+    }
+    let signature = format!(
+        "{}|{}|{}|{}",
+        settings.api_key, settings.base_url, settings.model, settings.preset
+    );
+
+    let mut guard = state.agent.lock().await;
+    if guard.as_ref().map(|entry| entry.signature.as_str()) != Some(signature.as_str()) {
+        let client = DeepSeekClient::new(settings.api_key.clone()).with_base_url(settings.base_url.clone());
+        let config = AgentConfig {
+            model: settings.model.clone(),
+            preset: parse_preset(&settings.preset),
+            max_turns: 12,
+        };
+        let mut agent = Agent::new(client, config);
+        agent.push_system_message(system_prompt(&settings));
+        *guard = Some(crate::AgentState { agent, signature });
+    }
+
+    let entry = guard
+        .as_mut()
+        .ok_or_else(|| "Agente no inicializado".to_string())?;
+    entry.agent.push_user_message(message);
+    entry.agent.step().await.map_err(|e| e.to_string())
+}
+
+/// Olvida la conversación actual (el siguiente mensaje empieza de cero).
+#[tauri::command]
+pub async fn agent_reset(state: State<'_, AppState>) -> Result<(), String> {
+    *state.agent.lock().await = None;
+    Ok(())
+}

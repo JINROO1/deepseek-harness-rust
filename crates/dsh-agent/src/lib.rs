@@ -56,6 +56,26 @@ impl Agent {
         });
     }
 
+    /// Inserta un mensaje de sistema (instrucciones iniciales) al principio del historial.
+    pub fn push_system_message(&mut self, content: impl Into<String>) {
+        self.history.insert(
+            0,
+            Message {
+                id: Uuid::new_v4(),
+                role: Role::System,
+                content: content.into(),
+                reasoning_content: None,
+                tool_calls: None,
+                tool_call_id: None,
+            },
+        );
+    }
+
+    /// Vacía el historial de la conversación.
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+    }
+
     pub async fn step(&mut self) -> Result<String> {
         let req = ChatRequest {
             model: self.config.model.clone(),

@@ -84,6 +84,20 @@ jobs:
         working-directory: apps/mobile
         run: npm ci
 
+      - name: Prepare PRoot binaries, rootfs and plugins
+        env:
+          NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          export NDK_HOME="${NDK_HOME:-${ANDROID_NDK_HOME:-}}"
+          bash scripts/build-proot-android.sh
+          mkdir -p apps/mobile/src-tauri/assets/plugins
+          curl -fsSL https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz \
+            -o apps/mobile/src-tauri/assets/rootfs.tar.gz
+          cp -r plugins/* apps/mobile/src-tauri/assets/plugins/
+          ls -lh apps/mobile/src-tauri/assets/rootfs.tar.gz \
+            apps/mobile/src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/
+
       # Maven Central (repo.maven.apache.org) devuelve 429 Too Many Requests con
       # frecuencia desde los runners compartidos, y el Plugin Portal redirige allí
       # para los artefactos de Kotlin. Se anteponen espejos de Maven Central.

@@ -6,6 +6,12 @@
   "build": {
     "frontendDist": "../dist"
   },
+  "bundle": {
+    "resources": {
+      "assets/rootfs.tar.gz": "rootfs.tar.gz",
+      "assets/plugins/*": "plugins/"
+    }
+  },
   "app": {
     "withGlobalTauri": true,
     "windows": [
