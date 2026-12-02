@@ -39,3 +39,16 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android35-clang"
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
           cargo check --target aarch64-linux-android -p dsh-core -p dsh-plugin-host -p dsh-mcp
+
+      - name: Build Android APK (Tauri v2)
+        run: |
+          cargo install tauri-cli --version "^2" --locked
+          cd apps/mobile
+          cargo tauri android init --ci || true
+          cargo tauri android build --target aarch64 --debug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deepseek-harness-android-apk
+          path: apps/mobile/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
