@@ -15,5 +15,11 @@
 - CLI interactivo (`dsh-cli`) conectado a `Agent`, `PluginHost` y `SessionStore`.
 - Scripts de continuidad y build: `scripts/bootstrap.sh`, `scripts/build-android.sh` (16 KB page size) y `scripts/prepare-rootfs.sh`.
 
+## Notas de Build Android (APK)
+- El APK se genera con `tauri android init` + `tauri android build --target aarch64 --debug --apk` (job `build-apk` de `.github/workflows/android.yml`, artefacto `deepseek-harness-android-apk`).
+- `portable-pty` no compila para Android (`serial` → `termios 0.2` sin soporte Android), por lo que en `dsh-proot` la dependencia y `spawn_pty` quedan restringidas a `cfg(not(target_os = "android"))`. El backend de PTY para Android está pendiente.
+- El CLI de Tauri sólo reenvía `PATH` (no `CC_*`) al proceso de Cargo: el binario `aarch64-linux-android*-clang` del NDK debe estar en el `PATH` para que `cc-rs` compile el código C de `ring`/`rustls`.
+- La alineación de 16 KB se aplica con `CARGO_ENCODED_RUSTFLAGS` (el CLI sobrescribe `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`).
+
 ## Próximo Paso Inmediato
 - Completar **Fase 1**: Añadir `dsh-session` / `dsh-agent` (bucle principal del agente con `reasoning_content`, tool calls y presets) + `dsh-storage` (SQLite).

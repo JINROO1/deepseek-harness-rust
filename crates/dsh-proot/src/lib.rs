@@ -1,5 +1,7 @@
+#[cfg(not(target_os = "android"))]
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_os = "android"))]
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use tokio::process::Command;
@@ -37,6 +39,11 @@ impl ProotConfig {
     }
 
     /// Spawn an interactive PTY session for `xterm.js` in Tauri v2 Mobile
+    ///
+    /// No disponible en Android: `portable-pty` depende de `serial`/`termios 0.2`,
+    /// que no compila para Android. El APK usa `build_command` + `tokio::process`
+    /// (stdin/stdout por tuberías); el backend de PTY para Android está pendiente.
+    #[cfg(not(target_os = "android"))]
     pub fn spawn_pty(&self, cols: u16, rows: u16) -> std::io::Result<(Box<dyn Write + Send>, Box<dyn Read + Send>)> {
         let pty_system = native_pty_system();
         let pair = pty_system

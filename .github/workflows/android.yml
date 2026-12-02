@@ -38,7 +38,7 @@ jobs:
           export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android35-clang"
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-          cargo check --target aarch64-linux-android -p dsh-core -p dsh-plugin-host -p dsh-mcp
+          cargo check --target aarch64-linux-android -p dsh-core -p dsh-agent -p dsh-plugin-host -p dsh-proot -p dsh-mcp
 
   build-apk:
     name: Build Android APK (Tauri v2)
@@ -91,6 +91,11 @@ jobs:
         run: |
           set -euo pipefail
           export NDK_HOME="${NDK_HOME:-${ANDROID_NDK_HOME:-}}"
+
+          # El CLI de Tauri sólo reenvía PATH (no CC_*) al proceso de Cargo, y cc-rs
+          # autodetecta el compilador de Android buscando `aarch64-linux-android*-clang`
+          # en el PATH (necesario para ring/rustls).
+          export PATH="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
 
           # Android 15/16 (16 KB page size): añade el link-arg a los que genera el CLI de Tauri.
           # CARGO_ENCODED_RUSTFLAGS tiene prioridad sobre CARGO_TARGET_*_RUSTFLAGS en Cargo,
@@ -164,6 +169,9 @@ jobs:
           NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           set -uo pipefail
+          # Sin códigos de color ANSI para que los grep sean legibles.
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/tauri-build.log > /tmp/tauri-build.clean.log 2>/dev/null || true
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/tauri-init.log > /tmp/tauri-init.clean.log 2>/dev/null || true
           {
             echo "### job status: ${{ job.status }}"
             echo "### tauri: $(cd apps/mobile && npx tauri --version 2>&1 || true)"
@@ -172,10 +180,16 @@ jobs:
             ls -la artifacts 2>/dev/null || echo "(none)"
             echo "### 16 KB verification"
             tail -n 40 /tmp/verify-16kb.log 2>/dev/null || echo "(not run)"
+            echo "### build log: crates compiled"
+            grep -a -E "Compiling|Finished" /tmp/tauri-build.clean.log 2>/dev/null | tail -n 60 || echo "(not run)"
+            echo "### build log: error lines"
+            grep -a -n -E "^error|error\[|panicked|FAILED|Execution failed|Caused by|unknown codegen" /tmp/tauri-build.clean.log 2>/dev/null | head -n 60 || echo "(none)"
+            echo "### build log: tail"
+            tail -n 160 /tmp/tauri-build.clean.log 2>/dev/null || echo "(not run)"
             echo "### tauri android init (tail)"
-            tail -n 60 /tmp/tauri-init.log 2>/dev/null || echo "(not run)"
+            tail -n 60 /tmp/tauri-init.clean.log 2>/dev/null || echo "(not run)"
             echo "### tauri android build (tail)"
-            tail -c 45000 /tmp/tauri-build.log 2>/dev/null || echo "(not run)"
+            tail -c 45000 /tmp/tauri-build.clean.log 2>/dev/null || echo "(not run)"
           } > /tmp/diag.txt
           # La API limita output.text a 65 535 caracteres.
           head -c 60000 /tmp/diag.txt > /tmp/diag-trim.txt

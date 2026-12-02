@@ -5,6 +5,12 @@ edition.workspace = true
 
 [dependencies]
 dsh-core = { path = "../dsh-core" }
-portable-pty = "0.8"
 serde.workspace = true
 tokio.workspace = true
+
+# `portable-pty` arrastra `serial` -> `serial-unix` -> `termios 0.2`, y `termios 0.2`
+# no tiene soporte para Android (sólo se añadió en 0.3), por lo que el APK no
+# compilaba. El PTY interactivo sólo se usa en escritorio/CLI; en Android el
+# backend de PTY queda pendiente (ver docs/PROGRESS.md).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+portable-pty = "0.8"

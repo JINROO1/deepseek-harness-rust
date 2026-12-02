@@ -27,7 +27,7 @@ El proyecto está organizado como un workspace Cargo de **34 miembros**:
 - `apps/mobile/dist/index.html`: UI móvil (embebida por Tauri vía `frontendDist`) con un bridge seguro `postMessage` <-> `window.__TAURI__.core.invoke` para montar interfaces generadas por el agente en `<iframe sandbox="allow-scripts">` sin recompilar el APK.
 
 ### 4. Android 15/16 + PRoot (Ubuntu 24.04.3 `arm64`)
-- `dsh-proot`: Constructor de comandos `proot` + puente PTY interactivo (`portable-pty`) para `xterm.js`.
+- `dsh-proot`: Constructor de comandos `proot` + puente PTY interactivo (`portable-pty`) para `xterm.js` (el PTY sólo se compila fuera de Android: `portable-pty` → `serial` → `termios 0.2` no soporta Android).
   - Alineación **16 KB page size** (`-Wl,-z,max-page-size=16384`).
   - Cumplimiento de **W^X** y **Scoped Storage** (`PROOT_TMP_DIR` y `rootfs` dentro de `filesDir`).
 - `apps/mobile/src-tauri/`: Puente Tauri v2 (`mobile_entry_point`, comandos `list_plugins` / `proot_exec`, `tauri.conf.json`, `icons/icon.png`).
@@ -49,5 +49,6 @@ El proyecto está organizado como un workspace Cargo de **34 miembros**:
 2. **APK** (job `build-apk`): El mismo workflow compila el APK de depuración `arm64-v8a` con Tauri v2 (Java 21, NDK r27c, `@tauri-apps/cli` 2.13.0 fijado en `apps/mobile/package.json`), verifica la alineación de **16 KB** (segmentos `LOAD` del ELF + `zipalign -c -P 16`) y publica el artefacto `deepseek-harness-android-apk` (`.apk` + `.sha256`). Se ejecuta en cada push a `main` o manualmente con **Run workflow**.
 3. **Pendiente**:
    - Empaquetar el binario `proot` compilado para `arm64-v8a` (16 KB aligned) en `jniLibs/arm64-v8a/` y descargar/extraer el rootfs en `filesDir` en tiempo de ejecución (hoy `prepare-rootfs.sh` sólo lo deja en `assets/`, que no se embebe en el APK).
-   - Regenerar y versionar `Cargo.lock`: está desactualizado y todavía no incluye las dependencias de Tauri.
-   - Conectar la UI móvil (chat, terminal PTY, explorador, plugins) a los comandos `list_plugins` / `proot_exec`.
+   - Backend de PTY para Android: `portable-pty` no compila para Android (`termios 0.2`), así que `spawn_pty` queda fuera del APK; la terminal móvil necesita un PTY propio (p. ej. `nix::pty` / JNI) antes de poder conectar `xterm.js`.
+   - Regenerar y versionar `Cargo.lock`: está desactualizado y todavía no incluye las dependencias de Tauri (Cargo lo actualiza solo en cada build).
+   - Conectar la UI móvil (chat, terminal, explorador, plugins) a los comandos `list_plugins` / `proot_exec`.

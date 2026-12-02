@@ -27,6 +27,17 @@ if [ "${1:-}" = "--apk" ]; then
   cd "$ROOT_DIR/apps/mobile"
   npm ci
 
+  # El CLI de Tauri sólo reenvía PATH (no CC_*) al proceso de Cargo, y cc-rs
+  # autodetecta el compilador de Android buscando `aarch64-linux-android*-clang`
+  # en el PATH (necesario para ring/rustls).
+  NDK_DIR="${NDK_HOME:-${ANDROID_NDK_HOME:-}}"
+  NDK_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+  if [ -d "$NDK_BIN" ]; then
+    export PATH="$NDK_BIN:$PATH"
+  else
+    echo "[build-android] Aviso: no se encontró $NDK_BIN; los crates con código C pueden fallar." >&2
+  fi
+
   # 16 KB page size: se añade a los link-args que genera el CLI de Tauri.
   # CARGO_ENCODED_RUSTFLAGS tiene prioridad sobre CARGO_TARGET_*_RUSTFLAGS en Cargo.
   export CARGO_ENCODED_RUSTFLAGS="-Clink-arg=-landroid"$'\x1f'"-Clink-arg=-llog"$'\x1f'"-Clink-arg=-lOpenSLES"$'\x1f'"-C"$'\x1f'"link-arg=-Wl,-z,max-page-size=16384"
@@ -42,4 +53,12 @@ fi
 export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
 echo "[build-android] Verificando compilación para aarch64-linux-android (16KB page size)..."
 cd "$ROOT_DIR"
+
+# cc-rs autodetecta el compilador de Android por PATH (ring/rustls).
+NDK_DIR="${NDK_HOME:-${ANDROID_NDK_HOME:-}}"
+NDK_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+if [ -d "$NDK_BIN" ]; then
+  export PATH="$NDK_BIN:$PATH"
+fi
+
 cargo check --target aarch64-linux-android -p dsh-core -p dsh-agent -p dsh-plugin-host -p dsh-proot -p dsh-mcp
