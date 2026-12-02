@@ -1,0 +1,9 @@
+[package]
+name = "dsh-browser"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dsh-core = { path = "../dsh-core" }
+reqwest.workspace = true
+tokio.workspace = true

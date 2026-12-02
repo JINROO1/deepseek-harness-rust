@@ -17,6 +17,11 @@ members = [
     "crates/dsh-lsp",
     "crates/dsh-telemetry",
     "crates/dsh-jobs",
+    "crates/dsh-browser",
+    "crates/dsh-settings",
+    "crates/dsh-plan",
+    "crates/dsh-credentials",
+    "crates/dsh-deliverables",
     "apps/mobile/src-tauri",
 ]
 
