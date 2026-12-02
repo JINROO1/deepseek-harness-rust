@@ -24,27 +24,30 @@ El proyecto está organizado como un workspace Cargo de **34 miembros**:
 ### 3. Plugins en Modo Creador con UI Dinámica
 - `dsh-plugin-host`: Descubre plugins mediante `plugin.json` (`ui_entry`, `backend_entry`, `permissions`).
 - `plugins/hello-creator-ui/`: Plugin de ejemplo con interfaz propia (`index.html`).
-- `apps/mobile/index.html`: Incluye un bridge seguro `postMessage` <-> `window.__TAURI__.core.invoke` para montar interfaces generadas por el agente en `<iframe sandbox="allow-scripts">` sin recompilar el APK.
+- `apps/mobile/dist/index.html`: UI móvil (embebida por Tauri vía `frontendDist`) con un bridge seguro `postMessage` <-> `window.__TAURI__.core.invoke` para montar interfaces generadas por el agente en `<iframe sandbox="allow-scripts">` sin recompilar el APK.
 
 ### 4. Android 15/16 + PRoot (Ubuntu 24.04.3 `arm64`)
 - `dsh-proot`: Constructor de comandos `proot` + puente PTY interactivo (`portable-pty`) para `xterm.js`.
   - Alineación **16 KB page size** (`-Wl,-z,max-page-size=16384`).
   - Cumplimiento de **W^X** y **Scoped Storage** (`PROOT_TMP_DIR` y `rootfs` dentro de `filesDir`).
-- `apps/mobile/src-tauri/`: Puente Tauri v2 (`mobile_entry_point`, `AndroidManifest.xml`, `tauri.conf.json`).
+- `apps/mobile/src-tauri/`: Puente Tauri v2 (`mobile_entry_point`, comandos `list_plugins` / `proot_exec`, `tauri.conf.json`, `icons/icon.png`).
+- `apps/mobile/src-tauri/gen/android/`: Proyecto Android (Gradle + AGP) generado por `tauri android init`, con `AndroidManifest.xml` e iconos adaptativos propios.
 
 ---
 
 ## Scripts de Continuidad y Build
 
-- `scripts/bootstrap.sh`: Reinstala Rust (`rustup` minimal) si el entorno se reinicia y ejecuta `cargo test`.
+- `scripts/bootstrap.sh`: Reinstala Rust (`rustup` minimal) si el entorno se reinicia y ejecuta `cargo test --workspace --exclude dsh-mobile-tauri`.
 - `scripts/prepare-rootfs.sh`: Descarga y extrae **Ubuntu Base 24.04.3 (`arm64`)** en `apps/mobile/src-tauri/assets/rootfs`.
-- `scripts/build-android.sh`: Compilación cruzada `aarch64-linux-android` con `max-page-size=16384`.
+- `scripts/build-android.sh`: Compilación cruzada `aarch64-linux-android` con `max-page-size=16384`; con `--apk` genera el APK de depuración con Tauri v2 (requiere `NDK_HOME`, `ANDROID_HOME` y Java 21).
 
 ---
 
 ## Estado Actual y Próximo Paso para Otro Agente / Desarrollador
 
-1. **Tests y compilación cruzada**: El workflow `.github/workflows/android.yml` pasa en verde verificando `cargo test --workspace --exclude dsh-mobile-tauri`, descarga de Ubuntu 24.04.3 y `cargo check --target aarch64-linux-android` con **Android NDK r27c**.
-2. **Para generar el `.apk` descargable en GitHub Actions**:
-   - Añadir un paso en `.github/workflows/android.yml` con `actions/setup-java@v4` (Java 17), `npm install -g @tauri-apps/cli@^2`, `tauri android init --ci` y `tauri android build --target aarch64 --debug`, depurando cualquier requisito de iconos/Gradle en `apps/mobile/src-tauri`.
-   - Empaquetar el binario `libproot.so` compilado para `arm64-v8a` (16 KB aligned) en `jniLibs/arm64-v8a/`.
+1. **Tests y compilación cruzada** (job `build-android`): El workflow `.github/workflows/android.yml` pasa en verde verificando `cargo test --workspace --exclude dsh-mobile-tauri`, descarga de Ubuntu 24.04.3 y `cargo check --target aarch64-linux-android` con **Android NDK r27c**.
+2. **APK** (job `build-apk`): El mismo workflow compila el APK de depuración `arm64-v8a` con Tauri v2 (Java 21, NDK r27c, `@tauri-apps/cli` 2.13.0 fijado en `apps/mobile/package.json`), verifica la alineación de **16 KB** (segmentos `LOAD` del ELF + `zipalign -c -P 16`) y publica el artefacto `deepseek-harness-android-apk` (`.apk` + `.sha256`). Se ejecuta en cada push a `main` o manualmente con **Run workflow**.
+3. **Pendiente**:
+   - Empaquetar el binario `proot` compilado para `arm64-v8a` (16 KB aligned) en `jniLibs/arm64-v8a/` y descargar/extraer el rootfs en `filesDir` en tiempo de ejecución (hoy `prepare-rootfs.sh` sólo lo deja en `assets/`, que no se embebe en el APK).
+   - Regenerar y versionar `Cargo.lock`: está desactualizado y todavía no incluye las dependencias de Tauri.
+   - Conectar la UI móvil (chat, terminal PTY, explorador, plugins) a los comandos `list_plugins` / `proot_exec`.
