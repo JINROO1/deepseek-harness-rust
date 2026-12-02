@@ -20,6 +20,8 @@
 - `portable-pty` no compila para Android (`serial` → `termios 0.2` sin soporte Android), por lo que en `dsh-proot` la dependencia y `spawn_pty` quedan restringidas a `cfg(not(target_os = "android"))`. El backend de PTY para Android está pendiente.
 - El CLI de Tauri sólo reenvía `PATH` (no `CC_*`) al proceso de Cargo: el binario `aarch64-linux-android*-clang` del NDK debe estar en el `PATH` para que `cc-rs` compile el código C de `ring`/`rustls`.
 - La alineación de 16 KB se aplica con `CARGO_ENCODED_RUSTFLAGS` (el CLI sobrescribe `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`).
+- `tauri::generate_context!` exige que `src-tauri/icons/icon.png` sea **RGBA** (con canal alfa); un PNG RGB hace fallar la compilación con `icon ... is not RGBA`.
+- Maven Central devuelve `429` con frecuencia desde los runners de GitHub Actions: el job instala `scripts/gradle-central-mirrors.init.gradle.kts` en `~/.gradle/init.d` y reintenta el build.
 
 ## Próximo Paso Inmediato
 - Completar **Fase 1**: Añadir `dsh-session` / `dsh-agent` (bucle principal del agente con `reasoning_content`, tool calls y presets) + `dsh-storage` (SQLite).
