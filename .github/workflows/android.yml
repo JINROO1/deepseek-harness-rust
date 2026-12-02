@@ -40,9 +40,14 @@ jobs:
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
           cargo check --target aarch64-linux-android -p dsh-core -p dsh-plugin-host -p dsh-mcp
 
+      - name: Install Tauri CLI
+        uses: taiki-e/install-action@cargo-tauri
+
       - name: Build Android APK (Tauri v2)
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          NDK_HOME: /usr/local/lib/android/sdk/ndk/27.3.13750724
         run: |
-          cargo install tauri-cli --version "^2" --locked
           cd apps/mobile
           cargo tauri android init --ci || true
           cargo tauri android build --target aarch64 --debug
