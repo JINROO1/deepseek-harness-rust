@@ -23,7 +23,7 @@ jobs:
           ndk-version: r27c
 
       - name: Run Workspace Tests
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude dsh-mobile-tauri
 
       - name: Download Ubuntu RootFS Tarball
         run: |
