@@ -41,7 +41,9 @@ jobs:
           cargo check --target aarch64-linux-android -p dsh-core -p dsh-plugin-host -p dsh-mcp
 
       - name: Install Tauri CLI
-        uses: taiki-e/install-action@cargo-tauri
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-tauri
 
       - name: Build Android APK (Tauri v2)
         env:
