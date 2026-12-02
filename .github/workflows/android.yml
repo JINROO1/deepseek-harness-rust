@@ -172,6 +172,8 @@ jobs:
             fi
             readelf="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
             rm -rf /tmp/apkcheck && mkdir -p /tmp/apkcheck
+            echo "=== APK assets ==="
+            unzip -l "$apk" 'assets/*' || true
             unzip -q -o "$apk" 'lib/*' -d /tmp/apkcheck
             status=0
             for so in $(find /tmp/apkcheck/lib -name '*.so' | sort); do
