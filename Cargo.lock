@@ -140,6 +140,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
+name = "dsh-acp"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "uuid",
+]
+
+[[package]]
 name = "dsh-agent"
 version = "0.1.0"
 dependencies = [
@@ -173,6 +181,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsh-computer-use"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "dsh-context"
 version = "0.1.0"
 dependencies = [
@@ -203,6 +218,14 @@ name = "dsh-deliverables"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "dsh-feedback"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "uuid",
 ]
 
 [[package]]
@@ -286,6 +309,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsh-ptc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dsh-security"
 version = "0.1.0"
 dependencies = [
@@ -319,6 +350,13 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "dsh-team"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

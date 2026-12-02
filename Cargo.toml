@@ -22,6 +22,11 @@ members = [
     "crates/dsh-plan",
     "crates/dsh-credentials",
     "crates/dsh-deliverables",
+    "crates/dsh-ptc",
+    "crates/dsh-team",
+    "crates/dsh-feedback",
+    "crates/dsh-computer-use",
+    "crates/dsh-acp",
     "apps/mobile/src-tauri",
 ]
 
