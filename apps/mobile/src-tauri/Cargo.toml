@@ -18,6 +18,7 @@ dsh-plugin-host = { path = "../../../crates/dsh-plugin-host" }
 dsh-proot = { path = "../../../crates/dsh-proot" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+async-trait = "0.1"
 tokio = { version = "1.40", features = ["full"] }
 # Extracción del rootfs embebido en los assets del APK.
 flate2 = "1.0"
