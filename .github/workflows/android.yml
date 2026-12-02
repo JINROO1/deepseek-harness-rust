@@ -47,7 +47,8 @@ jobs:
         run: |
           npm install -g @tauri-apps/cli@^2
           cd apps/mobile
-          tauri android init --ci || true
+          rm -rf src-tauri/gen/android
+          tauri android init --ci
           tauri android build --target aarch64 --debug
 
       - name: Upload APK Artifact
