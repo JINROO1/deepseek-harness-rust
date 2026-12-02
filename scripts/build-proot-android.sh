@@ -63,6 +63,7 @@ make -j"$(nproc)" -f GNUmakefile \
   PROOT_UNBUNDLE_LOADER="/data/data/com.dsh.mobile/lib" \
   CPPFLAGS="-D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -DARG_MAX=131072 -DVERSION=\\\"5.1.107.104\\\" -DWITH_LIBANDROID_SHMEM -DPROOT_UNBUNDLE_LOADER=\\\"/data/data/com.dsh.mobile/lib\\\" -I. -I$WORK/sysroot/include" \
   CFLAGS="-Wall -Wextra -O2 -Wno-implicit-function-declaration -Wno-incompatible-function-pointer-types" \
+  LOADER_LDFLAGS="-static -nostdlib -Wl,--build-id=none,--rosegment,-Ttext=0x5400000000,-z,noexecstack,-z,max-page-size=16384" \
   LDFLAGS="-L$WORK/sysroot/lib -ltalloc -landroid-shmem -llog -landroid -Wl,-z,noexecstack -Wl,-z,max-page-size=16384"
 
 OUT_DIR="$ROOT_DIR/apps/mobile/src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a"
