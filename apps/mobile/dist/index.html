@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>DeepSeek Harness</title>
   <style>
     :root {
@@ -22,7 +22,7 @@
     body { display: flex; flex-direction: column; overflow: hidden; }
 
     header {
-      padding: 10px 14px;
+      padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
       background: var(--surface);
       border-bottom: 1px solid var(--border);
       display: flex;
@@ -141,6 +141,7 @@
       display: flex;
       background: var(--surface);
       border-top: 1px solid var(--border);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
       flex-shrink: 0;
     }
     nav button {
