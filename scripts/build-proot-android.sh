@@ -50,10 +50,9 @@ echo ">>> Compilando libandroid-shmem.a..."
 "$AR" rcs "$WORK/sysroot/lib/libandroid-shmem.a" "$WORK/shmem.o"
 
 echo ">>> Compilando proot + loader (arm64, 16 KB page size)..."
-mkdir -p "$WORK/build-proot"
-cd "$WORK/build-proot"
+cd "$PROOT_SRC/src"
 
-make -j"$(nproc)" -f "$PROOT_SRC/src/GNUmakefile" \
+make -j"$(nproc)" -f GNUmakefile \
   CC="$CC" \
   LD="$CC" \
   AR="$AR" \
@@ -62,14 +61,14 @@ make -j"$(nproc)" -f "$PROOT_SRC/src/GNUmakefile" \
   OBJDUMP="$OBJDUMP" \
   PROOT_WITH_LIBANDROID_SHMEM=true \
   PROOT_UNBUNDLE_LOADER="/data/data/com.dsh.mobile/lib" \
-  CPPFLAGS="-D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -DARG_MAX=131072 -DVERSION=\\\"5.1.107.104\\\" -I. -I$PROOT_SRC/src -I$WORK/sysroot/include" \
+  CPPFLAGS="-D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -DARG_MAX=131072 -DVERSION=\\\"5.1.107.104\\\" -I. -I$WORK/sysroot/include" \
   CFLAGS="-Wall -Wextra -O2 -Wno-implicit-function-declaration -Wno-incompatible-function-pointer-types" \
   LDFLAGS="-L$WORK/sysroot/lib -ltalloc -landroid-shmem -llog -landroid -Wl,-z,noexecstack -Wl,-z,max-page-size=16384"
 
 OUT_DIR="$ROOT_DIR/apps/mobile/src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$OUT_DIR"
-cp "$WORK/build-proot/proot" "$OUT_DIR/libproot.so"
-cp "$WORK/build-proot/loader/loader" "$OUT_DIR/libproot_loader.so"
+cp "$PROOT_SRC/src/proot" "$OUT_DIR/libproot.so"
+cp "$PROOT_SRC/src/loader/loader" "$OUT_DIR/libproot_loader.so"
 "$STRIP" "$OUT_DIR/libproot.so" "$OUT_DIR/libproot_loader.so" || true
 chmod 0755 "$OUT_DIR/libproot.so" "$OUT_DIR/libproot_loader.so"
 

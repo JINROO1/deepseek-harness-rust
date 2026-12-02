@@ -1,7 +1,6 @@
 #[cfg(not(target_os = "android"))]
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
-#[cfg(not(target_os = "android"))]
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use tokio::process::Command;
