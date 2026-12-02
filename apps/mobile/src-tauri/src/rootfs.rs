@@ -54,6 +54,24 @@ pub fn ensure_rootfs(rootfs_dir: &Path, tmp_dir: &Path, progress: &dyn Fn(&str))
         ) {
             continue;
         }
+        // Android (SELinux untrusted_app) prohíbe `link(2)` (hardlinks): se copian o enlazan simbólicamente.
+        if kind == tar::EntryType::Link {
+            if let (Ok(rel), Ok(Some(target))) = (entry.path(), entry.link_name()) {
+                let dest = rootfs_dir.join(rel.as_ref());
+                if let Some(parent) = dest.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::remove_file(&dest);
+                let target_path = rootfs_dir.join(target.as_ref());
+                if target_path.exists() {
+                    std::fs::copy(&target_path, &dest)
+                        .map_err(|e| format!("Error al copiar hardlink {:?}: {e}", rel))?;
+                } else {
+                    let _ = std::os::unix::fs::symlink(target.as_ref(), &dest);
+                }
+                continue;
+            }
+        }
         entry
             .unpack_in(rootfs_dir)
             .map_err(|e| format!("Error al extraer {:?}: {e}", entry.path().ok()))?;
