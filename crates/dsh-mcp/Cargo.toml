@@ -1,0 +1,10 @@
+[package]
+name = "dsh-mcp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dsh-core = { path = "../dsh-core" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

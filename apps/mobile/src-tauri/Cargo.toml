@@ -1,0 +1,17 @@
+[package]
+name = "dsh-mobile-tauri"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "dsh_mobile_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+dsh-core = { path = "../../../crates/dsh-core" }
+dsh-agent = { path = "../../../crates/dsh-agent" }
+dsh-plugin-host = { path = "../../../crates/dsh-plugin-host" }
+dsh-proot = { path = "../../../crates/dsh-proot" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.40", features = ["full"] }

@@ -1,0 +1,10 @@
+[package]
+name = "dsh-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dsh-core = { path = "../dsh-core" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde_json.workspace = true
+uuid.workspace = true

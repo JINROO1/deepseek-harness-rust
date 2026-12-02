@@ -1,0 +1,12 @@
+[package]
+name = "dsh-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dsh-core = { path = "../dsh-core" }
+dsh-agent = { path = "../dsh-agent" }
+dsh-llm = { path = "../dsh-llm" }
+dsh-plugin-host = { path = "../dsh-plugin-host" }
+dsh-storage = { path = "../dsh-storage" }
+tokio.workspace = true

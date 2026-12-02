@@ -1,0 +1,10 @@
+[package]
+name = "dsh-context"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dsh-core = { path = "../dsh-core" }
+
+[dev-dependencies]
+uuid.workspace = true

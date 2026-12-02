@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 16px; background: #0f172a; color: #f8fafc; }
+    button { background: #4d6bfe; color: #fff; border: none; padding: 10px 14px; border-radius: 8px; cursor: pointer; }
+    pre { background: #020617; padding: 10px; border-radius: 8px; margin-top: 12px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h3>Plugin Modo Creador</h3>
+  <p>Conectado al motor Rust vía Tauri IPC.</p>
+  <button onclick="pingHost()">Probar comando IPC</button>
+  <pre id="out">Esperando...</pre>
+  <script>
+    window.addEventListener('message', (e) => {
+      if (e.data?.id) {
+        document.getElementById('out').textContent = JSON.stringify(e.data, null, 2);
+      }
+    });
+    function pingHost() {
+      window.parent.postMessage({
+        source: 'dsh-plugin',
+        id: 'req-1',
+        command: 'list_plugins',
+        payload: {}
+      }, '*');
+    }
+  </script>
+</body>
+</html>

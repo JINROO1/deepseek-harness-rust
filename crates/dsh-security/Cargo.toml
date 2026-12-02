@@ -1,0 +1,8 @@
+[package]
+name = "dsh-security"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dsh-core = { path = "../dsh-core" }
+serde.workspace = true

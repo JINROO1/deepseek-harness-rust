@@ -1,0 +1,8 @@
+{
+  "id": "com.dsh.hello-creator-ui",
+  "name": "Hello Creator UI",
+  "version": "0.1.0",
+  "description": "Plugin de ejemplo generado en modo creador con interfaz propia.",
+  "permissions": ["proot:exec"],
+  "ui_entry": "index.html"
+}

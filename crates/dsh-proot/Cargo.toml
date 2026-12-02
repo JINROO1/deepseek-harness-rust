@@ -1,0 +1,10 @@
+[package]
+name = "dsh-proot"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dsh-core = { path = "../dsh-core" }
+portable-pty = "0.8"
+serde.workspace = true
+tokio.workspace = true

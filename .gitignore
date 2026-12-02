@@ -1,0 +1,4 @@
+/target/
+/apps/mobile/src-tauri/assets/rootfs/
+*.db
+.DS_Store
