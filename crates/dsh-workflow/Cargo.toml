@@ -1,0 +1,9 @@
+[package]
+name = "dsh-workflow"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dsh-core = { path = "../dsh-core" }
+serde.workspace = true
+tokio.workspace = true

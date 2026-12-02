@@ -183,12 +183,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsh-jobs"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "uuid",
+]
+
+[[package]]
 name = "dsh-llm"
 version = "0.1.0"
 dependencies = [
  "dsh-core",
  "futures",
  "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "dsh-lsp"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
  "tokio",
@@ -246,6 +263,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsh-ssh"
+version = "0.1.0"
+dependencies = [
+ "dsh-core",
+ "serde",
+ "tokio",
+]
+
+[[package]]
 name = "dsh-storage"
 version = "0.1.0"
 dependencies = [
@@ -256,6 +282,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsh-telemetry"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "dsh-tools"
 version = "0.1.0"
 dependencies = [
@@ -263,6 +296,15 @@ dependencies = [
  "dsh-core",
  "serde",
  "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "dsh-workflow"
+version = "0.1.0"
+dependencies = [
+ "dsh-core",
+ "serde",
  "tokio",
 ]
 

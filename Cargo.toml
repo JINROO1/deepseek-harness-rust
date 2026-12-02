@@ -12,6 +12,11 @@ members = [
     "crates/dsh-context",
     "crates/dsh-security",
     "crates/dsh-cli",
+    "crates/dsh-workflow",
+    "crates/dsh-ssh",
+    "crates/dsh-lsp",
+    "crates/dsh-telemetry",
+    "crates/dsh-jobs",
     "apps/mobile/src-tauri",
 ]
 
