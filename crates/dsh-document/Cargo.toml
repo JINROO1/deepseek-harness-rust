@@ -1,0 +1,7 @@
+[package]
+name = "dsh-document"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true

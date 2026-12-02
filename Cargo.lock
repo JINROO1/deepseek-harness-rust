@@ -140,6 +140,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
+name = "dsh-account"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "dsh-acp"
 version = "0.1.0"
 dependencies = [
@@ -169,6 +176,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsh-bundle"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "dsh-cli"
 version = "0.1.0"
 dependencies = [
@@ -182,6 +196,13 @@ dependencies = [
 
 [[package]]
 name = "dsh-computer-use"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "dsh-connector"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -221,7 +242,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsh-document"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "dsh-feedback"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "uuid",
+]
+
+[[package]]
+name = "dsh-interaction"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -331,6 +367,21 @@ dependencies = [
  "dsh-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "dsh-skill"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "dsh-spill"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "uuid",
 ]
 
 [[package]]

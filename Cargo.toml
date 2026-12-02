@@ -27,6 +27,13 @@ members = [
     "crates/dsh-feedback",
     "crates/dsh-computer-use",
     "crates/dsh-acp",
+    "crates/dsh-account",
+    "crates/dsh-connector",
+    "crates/dsh-interaction",
+    "crates/dsh-document",
+    "crates/dsh-skill",
+    "crates/dsh-spill",
+    "crates/dsh-bundle",
     "apps/mobile/src-tauri",
 ]
 
