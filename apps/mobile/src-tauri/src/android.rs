@@ -19,8 +19,19 @@ mod imp {
         let context = unsafe { JObject::from_raw(ctx.context().cast()) };
         let result = f(&mut env, &context);
         if result.is_err() {
-            // Limpia cualquier excepción Java pendiente para no dejar el hilo en mal estado.
-            let _ = env.exception_clear();
+            if let Ok(true) = env.exception_check() {
+                if let Ok(exc) = env.exception_occurred() {
+                    let _ = env.exception_clear();
+                    if let Ok(msg_val) = env.call_method(&exc, "toString", "()Ljava/lang/String;", &[]) {
+                        if let Ok(msg_obj) = msg_val.l() {
+                            if let Ok(msg) = to_string(&mut env, msg_obj) {
+                                return Err(msg);
+                            }
+                        }
+                    }
+                }
+                let _ = env.exception_clear();
+            }
         }
         result
     }

@@ -91,10 +91,14 @@ jobs:
           set -euo pipefail
           export NDK_HOME="${NDK_HOME:-${ANDROID_NDK_HOME:-}}"
           bash scripts/build-proot-android.sh 2>&1 | tee /tmp/tauri-build.log
-          mkdir -p apps/mobile/src-tauri/assets/plugins
+          mkdir -p apps/mobile/src-tauri/assets/plugins \
+            apps/mobile/src-tauri/gen/android/app/src/main/assets/plugins
           curl -fsSL https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz \
             -o apps/mobile/src-tauri/assets/rootfs.tar.gz
+          cp apps/mobile/src-tauri/assets/rootfs.tar.gz \
+            apps/mobile/src-tauri/gen/android/app/src/main/assets/rootfs.tar.gz
           cp -r plugins/* apps/mobile/src-tauri/assets/plugins/
+          cp -r plugins/* apps/mobile/src-tauri/gen/android/app/src/main/assets/plugins/
           ls -lh apps/mobile/src-tauri/assets/rootfs.tar.gz \
             apps/mobile/src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/
 
