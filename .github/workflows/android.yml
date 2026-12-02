@@ -32,10 +32,6 @@ jobs:
 
       - name: Check Android 15/16 Build (16KB page size)
         run: |
-          NDK_BIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export PATH="$NDK_BIN:$PATH"
-          export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android35-clang"
-          export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android35-clang"
+          cargo install cargo-ndk --locked
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-          cargo check --target aarch64-linux-android -p dsh-core -p dsh-agent -p dsh-plugin-host -p dsh-proot -p dsh-mcp
+          cargo ndk -t arm64-v8a -p 35 check -p dsh-core -p dsh-agent -p dsh-plugin-host -p dsh-proot -p dsh-mcp
