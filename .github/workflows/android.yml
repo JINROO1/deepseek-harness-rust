@@ -32,7 +32,7 @@ jobs:
 
       - name: Check Android 15/16 Build (16KB page size)
         run: |
-          NDK_BIN="${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          NDK_BIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export PATH="$NDK_BIN:$PATH"
           export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android35-clang"
           export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
