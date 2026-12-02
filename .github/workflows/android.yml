@@ -90,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           export NDK_HOME="${NDK_HOME:-${ANDROID_NDK_HOME:-}}"
-          bash scripts/build-proot-android.sh
+          bash scripts/build-proot-android.sh 2>&1 | tee /tmp/tauri-build.log
           mkdir -p apps/mobile/src-tauri/assets/plugins
           curl -fsSL https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz \
             -o apps/mobile/src-tauri/assets/rootfs.tar.gz
