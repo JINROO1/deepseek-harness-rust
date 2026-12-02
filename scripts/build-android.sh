@@ -29,9 +29,9 @@ if [ "${1:-}" = "--apk" ]; then
 
   # 16 KB page size: se añade a los link-args que genera el CLI de Tauri.
   # CARGO_ENCODED_RUSTFLAGS tiene prioridad sobre CARGO_TARGET_*_RUSTFLAGS en Cargo.
-  export CARGO_ENCODED_RUSTFLAGS="-Clink-arg=-landroid"$'\x1f'"-Clink-arg=-llog"$'\x1f'"-Clink-arg=-lOpenSLES"$'\x1f'"-C link-arg=-Wl,-z,max-page-size=16384"
+  export CARGO_ENCODED_RUSTFLAGS="-Clink-arg=-landroid"$'\x1f'"-Clink-arg=-llog"$'\x1f'"-Clink-arg=-lOpenSLES"$'\x1f'"-C"$'\x1f'"link-arg=-Wl,-z,max-page-size=16384"
 
-  npx tauri android init --ci
+  npx tauri android init --ci --skip-targets-install
   npx tauri android build --target aarch64 --debug --apk --ci
 
   apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | sort | sed -n '1p')"

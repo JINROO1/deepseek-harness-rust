@@ -95,9 +95,9 @@ jobs:
           # Android 15/16 (16 KB page size): añade el link-arg a los que genera el CLI de Tauri.
           # CARGO_ENCODED_RUSTFLAGS tiene prioridad sobre CARGO_TARGET_*_RUSTFLAGS en Cargo,
           # por lo que se incluyen también los link-args por defecto de cargo-mobile2.
-          export CARGO_ENCODED_RUSTFLAGS="-Clink-arg=-landroid"$'\x1f'"-Clink-arg=-llog"$'\x1f'"-Clink-arg=-lOpenSLES"$'\x1f'"-C link-arg=-Wl,-z,max-page-size=16384"
+          export CARGO_ENCODED_RUSTFLAGS="-Clink-arg=-landroid"$'\x1f'"-Clink-arg=-llog"$'\x1f'"-Clink-arg=-lOpenSLES"$'\x1f'"-C"$'\x1f'"link-arg=-Wl,-z,max-page-size=16384"
 
-          npx tauri android init --ci 2>&1 | tee /tmp/tauri-init.log
+          npx tauri android init --ci --skip-targets-install 2>&1 | tee /tmp/tauri-init.log
           npx tauri android build --target aarch64 --debug --apk --ci 2>&1 | tee /tmp/tauri-build.log
 
           version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
