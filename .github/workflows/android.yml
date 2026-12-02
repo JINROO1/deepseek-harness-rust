@@ -84,6 +84,15 @@ jobs:
         working-directory: apps/mobile
         run: npm ci
 
+      # Maven Central (repo.maven.apache.org) devuelve 429 Too Many Requests con
+      # frecuencia desde los runners compartidos, y el Plugin Portal redirige allí
+      # para los artefactos de Kotlin. Se anteponen espejos de Maven Central.
+      - name: Configure Gradle Maven Central mirrors
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp scripts/gradle-central-mirrors.init.gradle.kts "$HOME/.gradle/init.d/central-mirrors.gradle.kts"
+          ls -la "$HOME/.gradle/init.d"
+
       - name: Build APK
         working-directory: apps/mobile
         env:
@@ -103,7 +112,26 @@ jobs:
           export CARGO_ENCODED_RUSTFLAGS="-Clink-arg=-landroid"$'\x1f'"-Clink-arg=-llog"$'\x1f'"-Clink-arg=-lOpenSLES"$'\x1f'"-C"$'\x1f'"link-arg=-Wl,-z,max-page-size=16384"
 
           npx tauri android init --ci --skip-targets-install 2>&1 | tee /tmp/tauri-init.log
-          npx tauri android build --target aarch64 --debug --apk --ci 2>&1 | tee /tmp/tauri-build.log
+
+          # Reintentos: el fallo más habitual es un 429 transitorio de Maven Central
+          # al resolver el classpath de Gradle. La compilación de Rust queda en caché.
+          : > /tmp/tauri-build.log
+          attempt=1
+          max_attempts=3
+          while true; do
+            echo "::group::tauri android build (intento $attempt/$max_attempts)"
+            if npx tauri android build --target aarch64 --debug --apk --ci 2>&1 | tee -a /tmp/tauri-build.log; then
+              echo "::endgroup::"
+              break
+            fi
+            echo "::endgroup::"
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "::error::tauri android build falló tras $max_attempts intentos"
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            sleep 45
+          done
 
           version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
           apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | sort | sed -n '1p')"
