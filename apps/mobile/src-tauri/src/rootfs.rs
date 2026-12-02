@@ -2,8 +2,9 @@
 
 use std::path::Path;
 
-/// Asset del APK con el rootfs (Ubuntu Base 24.04 arm64, `tar.gz`).
-pub const ROOTFS_ASSET: &str = "rootfs.tar.gz";
+/// Asset del APK con el rootfs (aapt2 descomprime `.tar.gz` a `rootfs.tar`).
+pub const ROOTFS_ASSET_TAR: &str = "rootfs.tar";
+pub const ROOTFS_ASSET_GZ: &str = "rootfs.tar.gz";
 /// Carpeta de assets con los plugins incluidos en la app.
 pub const PLUGINS_ASSET_DIR: &str = "plugins";
 /// Marcador que indica que el rootfs se extrajo por completo.
@@ -26,9 +27,18 @@ pub fn ensure_rootfs(rootfs_dir: &Path, tmp_dir: &Path, progress: &dyn Fn(&str))
     }
 
     progress("Extrayendo rootfs Ubuntu 24.04 (arm64)…");
-    let gz = crate::android::read_asset(ROOTFS_ASSET)?;
-    let decoder = flate2::read::GzDecoder::new(&gz[..]);
-    let mut archive = tar::Archive::new(decoder);
+    let raw = match crate::android::read_asset(ROOTFS_ASSET_TAR) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            let gz = crate::android::read_asset(ROOTFS_ASSET_GZ)?;
+            let mut out = Vec::new();
+            let mut decoder = flate2::read::GzDecoder::new(&gz[..]);
+            std::io::Read::read_to_end(&mut decoder, &mut out)
+                .map_err(|e| format!("Error al descomprimir rootfs: {e}"))?;
+            out
+        }
+    };
+    let mut archive = tar::Archive::new(&raw[..]);
     archive.set_preserve_permissions(true);
     archive.set_overwrite(true);
     let entries = archive
@@ -48,7 +58,7 @@ pub fn ensure_rootfs(rootfs_dir: &Path, tmp_dir: &Path, progress: &dyn Fn(&str))
             .unpack_in(rootfs_dir)
             .map_err(|e| format!("Error al extraer {:?}: {e}", entry.path().ok()))?;
     }
-    drop(gz);
+    drop(raw);
 
     finalize_rootfs(rootfs_dir)?;
     std::fs::write(rootfs_dir.join(ROOTFS_MARKER), env!("CARGO_PKG_VERSION"))
