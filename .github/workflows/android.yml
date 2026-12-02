@@ -25,7 +25,7 @@ jobs:
       - name: Run Workspace Tests
         run: cargo test --workspace
 
-      - name: Prepare Alpine RootFS
+      - name: Prepare Ubuntu RootFS
         run: bash scripts/prepare-rootfs.sh
 
       - name: Check Android 15/16 Build (16KB page size)

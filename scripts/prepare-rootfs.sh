@@ -15,7 +15,7 @@ echo "[prepare-rootfs] Descargando $URL..."
 curl -fsSL "$URL" -o "/tmp/${TARBALL}"
 
 echo "[prepare-rootfs] Extrayendo Ubuntu Base en $OUT_DIR..."
-tar -xzf "/tmp/${TARBALL}" -C "$OUT_DIR"
+tar --no-same-owner --exclude='dev/*' -xzf "/tmp/${TARBALL}" -C "$OUT_DIR"
 rm -f "/tmp/${TARBALL}"
 
 echo "[prepare-rootfs] Listo (Ubuntu ${UBUNTU_VERSION} ${ARCH}): $OUT_DIR"
