@@ -155,8 +155,7 @@ impl Agent {
             }
 
             for call in calls {
-                let args: Value = serde_json::from_str(&call.arguments)
-                    .unwrap_or_else(|_| Value::Object(Default::default()));
+                let args: Value = call.arguments.clone();
                 let tool_output = match self.run_tool_call(&call.id, &call.name, args).await {
                     Ok(out) => out,
                     Err(e) => format!("Error ejecutando {}: {e}", call.name),
