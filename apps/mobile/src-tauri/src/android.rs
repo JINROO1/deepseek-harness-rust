@@ -42,7 +42,8 @@ mod imp {
 
     fn to_string(env: &mut jni::JNIEnv<'_>, object: JObject<'_>) -> JniResult<String> {
         let s: JString = object.into();
-        Ok(env.get_string(&s).map_err(|e| e.to_string())?.into())
+        let java_str = env.get_string(&s).map_err(|e| e.to_string())?;
+        Ok(java_str.to_str().map_err(|e| e.to_string())?.to_owned())
     }
 
     /// `ApplicationInfo.nativeLibraryDir`: único directorio con permiso de ejecución en

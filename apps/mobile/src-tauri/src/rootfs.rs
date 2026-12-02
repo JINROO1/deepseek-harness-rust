@@ -38,7 +38,10 @@ pub fn ensure_rootfs(rootfs_dir: &Path, tmp_dir: &Path, progress: &dyn Fn(&str))
         let mut entry = entry.map_err(|e| format!("Entrada del rootfs inválida: {e}"))?;
         let kind = entry.header().entry_type();
         // Los nodos de dispositivo y los FIFOs requieren privilegios: se omiten.
-        if kind.is_char_device() || kind.is_block_device() || kind.is_fifo() {
+        if matches!(
+            kind,
+            tar::EntryType::Char | tar::EntryType::Block | tar::EntryType::Fifo
+        ) {
             continue;
         }
         entry
@@ -87,8 +90,8 @@ pub fn ensure_plugins(plugins_dir: &Path, progress: &dyn Fn(&str)) -> Result<(),
         .map_err(|e| format!("No se pudo crear {}: {e}", plugins_dir.display()))?;
 
     let plugins = crate::android::list_assets(PLUGINS_ASSET_DIR)?;
-    for plugin in plugins {
-        let dest = plugins_dir.join(&plugin);
+    for plugin in &plugins {
+        let dest = plugins_dir.join(plugin);
         std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
         let files = crate::android::list_assets(&format!("{PLUGINS_ASSET_DIR}/{plugin}"))?;
         for file in files {
