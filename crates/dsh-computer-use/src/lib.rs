@@ -1,9 +1,17 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum UiAction {
-    Tap { x: i32, y: i32 },
-    TypeText { text: String },
-    Swipe { x1: i32, y1: i32, x2: i32, y2: i32 },
+pub enum GuiAction {
+    Click { x: i32, y: i32 },
+    DoubleClick { x: i32, y: i32 },
+    Move { x: i32, y: i32 },
+    Type { text: String },
+    Key { key: String },
+    Screenshot,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionResult {
+    pub ok: bool,
+    pub message: Option<String>,
 }
