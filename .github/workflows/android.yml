@@ -25,8 +25,10 @@ jobs:
       - name: Run Workspace Tests
         run: cargo test --workspace
 
-      - name: Prepare Ubuntu RootFS
-        run: bash scripts/prepare-rootfs.sh
+      - name: Download Ubuntu RootFS Tarball
+        run: |
+          mkdir -p apps/mobile/src-tauri/assets
+          curl -fsSL https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz -o apps/mobile/src-tauri/assets/ubuntu-base-arm64.tar.gz
 
       - name: Check Android 15/16 Build (16KB page size)
         env:
