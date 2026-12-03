@@ -199,7 +199,9 @@
       <div class="files-bar">
         <button class="secondary" onclick="goUp()">Subir</button>
         <span id="files-path" class="path">/root</span>
-        <button class="secondary" onclick="loadDir(currentDir)">Actualizar</button>
+        <button class="secondary" onclick="newFile()">+ Archivo</button>
+        <button class="secondary" onclick="newFolder()">+ Carpeta</button>
+        <button class="secondary" onclick="loadDir(currentDir)">↻</button>
       </div>
       <div id="files-list"></div>
       <div id="file-editor">
@@ -254,6 +256,10 @@
         </div>
         <button type="submit">Guardar ajustes</button>
         <p id="settings-msg" class="hint"></p>
+        <div class="plugin-card" style="flex-direction:column;align-items:flex-start;gap:4px;">
+          <h3>Telemetría</h3>
+          <p id="telemetry-info">Cargando métricas…</p>
+        </div>
         <p id="env-details" class="hint"></p>
       </form>
     </section>
@@ -359,13 +365,28 @@
       }
     }
 
-    function appendMsg(role, text) {
+    function saveChatHistory() {
+      const items = [...document.querySelectorAll('#chat-log .msg:not(.system)')]
+        .slice(-60)
+        .map(el => ({ role: el.classList.contains('user') ? 'user' : 'assistant', text: el.textContent }));
+      try { localStorage.setItem('dsh_chat_history', JSON.stringify(items)); } catch (_) {}
+    }
+
+    function restoreChatHistory() {
+      try {
+        const items = JSON.parse(localStorage.getItem('dsh_chat_history') || '[]');
+        for (const item of items) appendMsg(item.role, item.text, false);
+      } catch (_) {}
+    }
+
+    function appendMsg(role, text, persist = true) {
       const log = document.getElementById('chat-log');
       const div = document.createElement('div');
       div.className = 'msg ' + role;
       div.textContent = text;
       log.appendChild(div);
       log.scrollTop = log.scrollHeight;
+      if (persist && role !== 'system') saveChatHistory();
       return div;
     }
 
@@ -377,11 +398,12 @@
       if (!text) return;
       input.value = '';
       appendMsg('user', text);
-      const pending = appendMsg('assistant', 'Pensando…');
+      const pending = appendMsg('assistant', 'Pensando…', false);
       btn.disabled = true;
       try {
         const reply = await invoke('agent_chat', { message: text });
         pending.textContent = reply || '(respuesta vacía)';
+        saveChatHistory();
       } catch (err) {
         pending.textContent = 'Error: ' + err;
       } finally {
@@ -391,6 +413,7 @@
 
     async function resetChat() {
       await invoke('agent_reset').catch(() => {});
+      try { localStorage.removeItem('dsh_chat_history'); } catch (_) {}
       document.getElementById('chat-log').innerHTML = '<div class="msg system">Conversación reiniciada.</div>';
     }
 
@@ -449,6 +472,31 @@
         }
       } catch (err) {
         list.innerHTML = `<div class="msg system">Error: ${err}</div>`;
+      }
+    }
+
+    async function newFile() {
+      const name = prompt('Nombre del archivo:');
+      if (!name) return;
+      const path = (currentDir === '/' ? '' : currentDir) + '/' + name.replace(/^\/+/, '');
+      try {
+        await invoke('rootfs_write', { path, content: '' });
+        await loadDir(currentDir);
+        await openFile(path);
+      } catch (err) {
+        alert('Error: ' + err);
+      }
+    }
+
+    async function newFolder() {
+      const name = prompt('Nombre de la carpeta:');
+      if (!name) return;
+      const path = (currentDir === '/' ? '' : currentDir) + '/' + name.replace(/^\/+/, '');
+      try {
+        await invoke('proot_exec', { program: '/bin/mkdir', args: ['-p', path] });
+        await loadDir(currentDir);
+      } catch (err) {
+        alert('Error: ' + err);
       }
     }
 
@@ -592,6 +640,9 @@
       try {
         currentSettings = await invoke('get_settings');
         renderProviders();
+        const tel = await invoke('get_telemetry');
+        document.getElementById('telemetry-info').textContent =
+          `Peticiones LLM: ${tel.llm_requests} · Herramientas: ${tel.tool_calls} · Errores: ${tel.tool_errors}`;
       } catch (_) {}
     }
 
@@ -610,6 +661,7 @@
       }
     }
 
+    restoreChatHistory();
     initEnv();
   </script>
 </body>
