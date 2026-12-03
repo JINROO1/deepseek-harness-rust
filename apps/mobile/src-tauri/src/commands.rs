@@ -455,6 +455,186 @@ impl Tool for RootfsWriteTool {
     }
 }
 
+struct RootfsEditTool {
+    rootfs_dir: PathBuf,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for RootfsEditTool {
+    fn name(&self) -> &str {
+        "rootfs_edit_file"
+    }
+    fn description(&self) -> &str {
+        "Reemplaza una ocurrencia exacta de old_text por new_text en un fichero del rootfs."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": { "type": "string" },
+                "old_text": { "type": "string" },
+                "new_text": { "type": "string" }
+            },
+            "required": ["path", "old_text", "new_text"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let path = args["path"].as_str().ok_or_else(|| DshError::ToolError("Falta 'path'".into()))?;
+        let old_text = args["old_text"].as_str().ok_or_else(|| DshError::ToolError("Falta 'old_text'".into()))?;
+        let new_text = args["new_text"].as_str().ok_or_else(|| DshError::ToolError("Falta 'new_text'".into()))?;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "rootfs_edit_file", "status": "running", "detail": path }));
+        let file = resolve_rootfs_path(&self.rootfs_dir, path).map_err(DshError::ToolError)?;
+        let content = std::fs::read_to_string(&file).map_err(DshError::Io)?;
+        if !content.contains(old_text) {
+            self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, false).await;
+            return Err(DshError::ToolError("old_text no encontrado en el fichero".into()));
+        }
+        let updated = content.replacen(old_text, new_text, 1);
+        std::fs::write(&file, updated).map_err(DshError::Io)?;
+        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "rootfs_edit_file", "status": "done", "detail": path }));
+        Ok(json!({ "ok": true, "path": path }))
+    }
+}
+
+struct RootfsSearchTool {
+    rootfs_dir: PathBuf,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for RootfsSearchTool {
+    fn name(&self) -> &str {
+        "rootfs_search"
+    }
+    fn description(&self) -> &str {
+        "Busca texto dentro de ficheros en un directorio del rootfs (máx. 50 coincidencias)."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "Directorio dentro del rootfs (ej. /root)" },
+                "query": { "type": "string", "description": "Texto a buscar" }
+            },
+            "required": ["path", "query"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let path = args["path"].as_str().unwrap_or("/root");
+        let query = args["query"].as_str().ok_or_else(|| DshError::ToolError("Falta 'query'".into()))?;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "rootfs_search", "status": "running", "detail": query }));
+        let base = resolve_rootfs_path(&self.rootfs_dir, path).map_err(DshError::ToolError)?;
+        let mut hits = Vec::new();
+        let mut stack = vec![base];
+        while let Some(dir) = stack.pop() {
+            if hits.len() >= 50 { break; }
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        stack.push(p);
+                    } else if let Ok(txt) = std::fs::read_to_string(&p) {
+                        for (idx, line) in txt.lines().enumerate() {
+                            if line.contains(query) {
+                                hits.push(json!({ "file": p.display().to_string(), "line": idx + 1, "text": line }));
+                                if hits.len() >= 50 { break; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "rootfs_search", "status": "done", "detail": query }));
+        Ok(json!({ "matches": hits }))
+    }
+}
+
+struct HttpFetchTool {
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for HttpFetchTool {
+    fn name(&self) -> &str {
+        "http_fetch"
+    }
+    fn description(&self) -> &str {
+        "Realiza una petición HTTP GET y devuelve el estado y los primeros 16 KB del cuerpo."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": { "url": { "type": "string" } },
+            "required": ["url"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let url = args["url"].as_str().ok_or_else(|| DshError::ToolError("Falta 'url'".into()))?;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "http_fetch", "status": "running", "detail": url }));
+        let resp = reqwest::get(url).await.map_err(|e| DshError::ToolError(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        let truncated: String = body.chars().take(16_000).collect();
+        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "http_fetch", "status": "done", "detail": url }));
+        Ok(json!({ "status": status, "body": truncated }))
+    }
+}
+
+struct PlanTool {
+    plans: Arc<tokio::sync::Mutex<Vec<String>>>,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for PlanTool {
+    fn name(&self) -> &str {
+        "plan_manage"
+    }
+    fn description(&self) -> &str {
+        "Añade o lista pasos del plan actual del agente."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "enum": ["add", "list", "clear"] },
+                "step": { "type": "string" }
+            },
+            "required": ["action"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let action = args["action"].as_str().unwrap_or("list");
+        let _ = self.app.emit("agent-tool", json!({ "tool": "plan_manage", "status": "running", "detail": action }));
+        let mut guard = self.plans.lock().await;
+        match action {
+            "add" => {
+                if let Some(s) = args["step"].as_str() {
+                    guard.push(s.to_string());
+                }
+            }
+            "clear" => guard.clear(),
+            _ => {}
+        }
+        let list = guard.clone();
+        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "plan_manage", "status": "done", "detail": action }));
+        Ok(json!({ "steps": list }))
+    }
+}
+
 /// Envía un mensaje al agente (proveedor activo) y devuelve la respuesta.
 #[tauri::command]
 pub async fn agent_chat(
@@ -498,6 +678,25 @@ pub async fn agent_chat(
         }));
         agent.register_tool(Arc::new(RootfsWriteTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        }));
+        agent.register_tool(Arc::new(RootfsEditTool {
+            rootfs_dir: state.proot.rootfs_dir.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        }));
+        agent.register_tool(Arc::new(RootfsSearchTool {
+            rootfs_dir: state.proot.rootfs_dir.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        }));
+        agent.register_tool(Arc::new(HttpFetchTool {
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        }));
+        agent.register_tool(Arc::new(PlanTool {
+            plans: Arc::new(tokio::sync::Mutex::new(Vec::new())),
             app,
             telemetry: state.telemetry.clone(),
         }));

@@ -1,45 +1,31 @@
 use dsh_core::{DshError, Result};
-use serde::{Deserialize, Serialize};
+use reqwest::Client;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PageSnapshot {
-    pub url: String,
-    pub status: u16,
-    pub body: String,
+pub struct WebFetcher {
+    client: Client,
 }
 
-pub struct BrowserClient {
-    http: reqwest::Client,
-}
-
-impl BrowserClient {
+impl WebFetcher {
     pub fn new() -> Self {
         Self {
-            http: reqwest::Client::new(),
+            client: Client::new(),
         }
     }
 
-    pub async fn fetch(&self, url: &str) -> Result<PageSnapshot> {
+    pub async fn fetch_text(&self, url: &str) -> Result<String> {
         let resp = self
-            .http
+            .client
             .get(url)
             .send()
             .await
-            .map_err(|e| DshError::ToolError(format!("Error HTTP: {e}")))?;
-        let status = resp.status().as_u16();
-        let body = resp
-            .text()
-            .await
             .map_err(|e| DshError::ToolError(e.to_string()))?;
-        Ok(PageSnapshot {
-            url: url.to_string(),
-            status,
-            body,
-        })
+        resp.text()
+            .await
+            .map_err(|e| DshError::ToolError(e.to_string()))
     }
 }
 
-impl Default for BrowserClient {
+impl Default for WebFetcher {
     fn default() -> Self {
         Self::new()
     }

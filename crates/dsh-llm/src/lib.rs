@@ -1,4 +1,4 @@
-use dsh_core::{DshError, Message, Result, ToolCall};
+use dsh_core::{DshError, Message, Result};
 use futures::StreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -11,27 +11,11 @@ pub struct DeepSeekClient {
     base_url: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct ToolDefinition {
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub function: FunctionDefinition,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct FunctionDefinition {
-    pub name: String,
-    pub description: String,
-    pub parameters: serde_json::Value,
-}
-
 #[derive(Debug, Serialize)]
 pub struct ChatRequest {
     pub model: String,
     pub messages: Vec<Message>,
     pub stream: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tools: Option<Vec<ToolDefinition>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,23 +28,6 @@ pub struct ChatResponse {
 pub struct Choice {
     pub index: usize,
     pub message: serde_json::Value,
-}
-
-impl Choice {
-    pub fn content_text(&self) -> String {
-        self.message
-            .get("content")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string()
-    }
-
-    pub fn tool_calls(&self) -> Vec<ToolCall> {
-        self.message
-            .get("tool_calls")
-            .and_then(|v| serde_json::from_value::<Vec<ToolCall>>(v.clone()).ok())
-            .unwrap_or_default()
-    }
 }
 
 impl DeepSeekClient {
@@ -99,7 +66,11 @@ impl DeepSeekClient {
             .map_err(|e| DshError::LlmError(e.to_string()))
     }
 
-    pub async fn chat_stream(&self, req: &ChatRequest, tx: mpsc::Sender<String>) -> Result<()> {
+    pub async fn chat_stream(
+        &self,
+        req: &ChatRequest,
+        tx: mpsc::Sender<String>,
+    ) -> Result<()> {
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
         let resp = self
             .http
