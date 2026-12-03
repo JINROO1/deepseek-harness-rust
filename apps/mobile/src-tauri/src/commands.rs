@@ -304,7 +304,7 @@ impl Tool for ProotShellTool {
             .ok_or_else(|| DshError::ToolError("Falta el parámetro 'command'".to_string()))?;
         for blocked in ["rm -rf /", "mkfs.", ":(){"] {
             if cmd_str.contains(blocked) {
-                return Err(DshError::SecurityError(format!(
+                return Err(DshError::ToolError(format!(
                     "Comando bloqueado por política de seguridad: contiene '{blocked}'"
                 )));
             }
