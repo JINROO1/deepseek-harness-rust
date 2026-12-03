@@ -1539,51 +1539,51 @@ pub async fn agent_chat(
             proot: state.proot.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(RootfsReadTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(RootfsWriteTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(RootfsEditTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(RootfsSearchTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(HttpFetchTool {
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(PlanTool {
             plans: Arc::new(tokio::sync::Mutex::new(Vec::new())),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(RootfsGlobTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(SkillListTool {
             skills_dir: state.skills_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(JobListTool {
             jobs: state.jobs.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(DeliverableSaveTool {
             deliverables_dir: state
                 .skills_dir
@@ -1592,55 +1592,55 @@ pub async fn agent_chat(
                 .join("deliverables"),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(TelemetryTool {
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(TodoTool {
             todos: state.todos.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(ScheduleTool {
             schedules: state.schedules.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(SubagentTool {
             client: DeepSeekClient::new(provider.api_key.clone())
                 .with_base_url(provider.base_url.clone()),
             model: provider.model.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(SessionSearchTool {
             storage: state.storage.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(LspSymbolsTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(BrowserFetchTool {
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(McpCallTool {
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(AskUserTool {
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        });
+        }));
         reg(&mut agent, &state.trace, Arc::new(TraceTool {
             trace: state.trace.clone(),
             app,
             telemetry: state.telemetry.clone(),
-        });
+        }));
         *guard = Some(crate::AgentState { agent, signature });
     }
 
