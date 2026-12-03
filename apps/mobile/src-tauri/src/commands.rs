@@ -7,6 +7,7 @@ use dsh_agent::{Agent, AgentConfig};
 use dsh_core::{DshError, PluginManifest, Preset, Tool};
 use dsh_llm::DeepSeekClient;
 use dsh_proot::ProotConfig;
+use dsh_telemetry::Telemetry;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
