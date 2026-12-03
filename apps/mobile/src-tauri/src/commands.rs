@@ -635,6 +635,115 @@ impl Tool for PlanTool {
     }
 }
 
+struct RootfsGlobTool {
+    rootfs_dir: PathBuf,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for RootfsGlobTool {
+    fn name(&self) -> &str {
+        "rootfs_glob"
+    }
+    fn description(&self) -> &str {
+        "Lista ficheros dentro de un directorio del rootfs filtrando opcionalmente por sufijo (ej. .rs, .py)."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "Directorio dentro del rootfs (ej. /root)" },
+                "suffix": { "type": "string", "description": "Sufijo opcional (ej. .rs)" }
+            },
+            "required": ["path"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let path = args["path"].as_str().unwrap_or("/root");
+        let suffix = args["suffix"].as_str().unwrap_or("");
+        let _ = self.app.emit("agent-tool", json!({ "tool": "rootfs_glob", "status": "running", "detail": path }));
+        let base = resolve_rootfs_path(&self.rootfs_dir, path).map_err(DshError::ToolError)?;
+        let mut files = Vec::new();
+        let mut stack = vec![base];
+        while let Some(dir) = stack.pop() {
+            if files.len() >= 100 { break; }
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        stack.push(p);
+                    } else {
+                        let s = p.display().to_string();
+                        if suffix.is_empty() || s.ends_with(suffix) {
+                            files.push(s);
+                            if files.len() >= 100 { break; }
+                        }
+                    }
+                }
+            }
+        }
+        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "rootfs_glob", "status": "done", "detail": path }));
+        Ok(json!({ "files": files }))
+    }
+}
+
+struct SkillListTool {
+    skills_dir: PathBuf,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for SkillListTool {
+    fn name(&self) -> &str {
+        "skill_list"
+    }
+    fn description(&self) -> &str {
+        "Lista las skills (*/SKILL.md) disponibles en la app."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({ "type": "object", "properties": {} })
+    }
+    async fn execute(&self, _args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let _ = self.app.emit("agent-tool", json!({ "tool": "skill_list", "status": "running", "detail": "skills" }));
+        let skills = dsh_skill::load_skills(&self.skills_dir);
+        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "skill_list", "status": "done", "detail": "skills" }));
+        Ok(json!({ "skills": skills }))
+    }
+}
+
+struct JobListTool {
+    jobs: dsh_jobs::JobManager,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for JobListTool {
+    fn name(&self) -> &str {
+        "job_list"
+    }
+    fn description(&self) -> &str {
+        "Lista los trabajos registrados en segundo plano."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({ "type": "object", "properties": {} })
+    }
+    async fn execute(&self, _args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let _ = self.app.emit("agent-tool", json!({ "tool": "job_list", "status": "running", "detail": "jobs" }));
+        let list = self.jobs.list().await;
+        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "job_list", "status": "done", "detail": "jobs" }));
+        Ok(json!({ "jobs": list }))
+    }
+}
+
 /// Envía un mensaje al agente (proveedor activo) y devuelve la respuesta.
 #[tauri::command]
 pub async fn agent_chat(
@@ -697,6 +806,21 @@ pub async fn agent_chat(
         }));
         agent.register_tool(Arc::new(PlanTool {
             plans: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        }));
+        agent.register_tool(Arc::new(RootfsGlobTool {
+            rootfs_dir: state.proot.rootfs_dir.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        }));
+        agent.register_tool(Arc::new(SkillListTool {
+            skills_dir: state.skills_dir.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        }));
+        agent.register_tool(Arc::new(JobListTool {
+            jobs: state.jobs.clone(),
             app,
             telemetry: state.telemetry.clone(),
         }));
