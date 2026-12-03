@@ -184,6 +184,10 @@
         <button id="term-toggle" onclick="togglePty()">Conectar</button>
         <button class="secondary" onclick="sendKey('\x03')">Ctrl+C</button>
         <button class="secondary" onclick="sendKey('\t')">Tab</button>
+        <button class="secondary" onclick="sendKey('/')">/</button>
+        <button class="secondary" onclick="sendKey('|')">|</button>
+        <button class="secondary" onclick="sendKey(' && ')">&&</button>
+        <button class="secondary" onclick="sendKey('cd ~\n')">~</button>
         <button class="secondary" onclick="sendKey('\x1b[A')">↑</button>
         <button class="secondary" onclick="sendKey('\x1b[B')">↓</button>
         <button class="secondary" onclick="clearTerm()">Limpiar</button>
@@ -260,6 +264,14 @@
           <h3>Telemetría</h3>
           <p id="telemetry-info">Cargando métricas…</p>
         </div>
+        <div class="plugin-card" style="flex-direction:column;align-items:flex-start;gap:8px;">
+          <h3>Paquetes Ubuntu (PRoot)</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="secondary" onclick="quickApt('apt-get update && apt-get install -y curl git python3')">Instalar curl + git + python3</button>
+            <button type="button" class="secondary" onclick="quickApt('uname -a && cat /etc/os-release')">Info sistema</button>
+          </div>
+          <p id="apt-status" class="hint"></p>
+        </div>
         <p id="env-details" class="hint"></p>
       </form>
     </section>
@@ -283,6 +295,29 @@
     };
     const listen = (ev, cb) => tauri?.event?.listen ? tauri.event.listen(ev, cb) : Promise.resolve(() => {});
 
+    let activePendingMsg = null;
+
+    function stripAnsi(str) {
+      return str.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g, '');
+    }
+
+    function calcTermSize() {
+      const out = document.getElementById('term-out');
+      const cols = Math.max(40, Math.floor((out.clientWidth || 360) / 7.6));
+      const rows = Math.max(12, Math.floor((out.clientHeight || 400) / 17.5));
+      return { cols, rows };
+    }
+
+    async function quickApt(cmd) {
+      const st = document.getElementById('apt-status');
+      st.textContent = 'Ejecutando en PRoot: ' + cmd + '…';
+      try {
+        const res = await invoke('proot_exec', { program: '/bin/sh', args: ['-c', cmd] });
+        st.textContent = (res.code === 0 ? 'OK: ' : `Código ${res.code}: `) + (res.stdout || res.stderr).slice(-240);
+      } catch (err) {
+        st.textContent = 'Error: ' + err;
+      }
+    }
     let currentDir = '/root';
     let editingFile = null;
     let ptyConnected = false;
@@ -339,11 +374,17 @@
         });
         await listen('pty-output', e => {
           const out = document.getElementById('term-out');
-          out.textContent += String(e.payload);
+          out.textContent += stripAnsi(String(e.payload));
           if (out.textContent.length > 100000) {
             out.textContent = out.textContent.slice(-80000);
           }
           out.scrollTop = out.scrollHeight;
+        });
+        await listen('agent-tool', e => {
+          if (!activePendingMsg) return;
+          const p = e.payload || {};
+          const icon = p.status === 'running' ? '⚙' : p.status === 'done' ? '✓' : '✕';
+          activePendingMsg.textContent = `${icon} ${p.tool || 'herramienta'}: ${p.detail || ''}`;
         });
         await listen('pty-exit', () => {
           ptyConnected = false;
@@ -399,6 +440,7 @@
       input.value = '';
       appendMsg('user', text);
       const pending = appendMsg('assistant', 'Pensando…', false);
+      activePendingMsg = pending;
       btn.disabled = true;
       try {
         const reply = await invoke('agent_chat', { message: text });
@@ -407,6 +449,7 @@
       } catch (err) {
         pending.textContent = 'Error: ' + err;
       } finally {
+        activePendingMsg = null;
         btn.disabled = false;
       }
     }
@@ -428,7 +471,8 @@
       }
       out.textContent = '';
       try {
-        await invoke('pty_open', { cols: 80, rows: 24 });
+        const { cols, rows } = calcTermSize();
+        await invoke('pty_open', { cols, rows });
         ptyConnected = true;
         btn.textContent = 'Desconectar';
       } catch (err) {
@@ -660,6 +704,12 @@
         msg.textContent = 'Error: ' + err;
       }
     }
+
+    window.addEventListener('resize', () => {
+      if (!ptyConnected) return;
+      const { cols, rows } = calcTermSize();
+      invoke('pty_resize', { cols, rows }).catch(() => {});
+    });
 
     restoreChatHistory();
     initEnv();

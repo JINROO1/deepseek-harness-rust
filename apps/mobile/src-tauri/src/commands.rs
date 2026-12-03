@@ -273,6 +273,8 @@ fn system_prompt(settings: &Settings) -> String {
 
 struct ProotShellTool {
     proot: ProotConfig,
+    app: AppHandle,
+    telemetry: dsh_telemetry::Telemetry,
 }
 
 #[async_trait]
@@ -296,27 +298,56 @@ impl Tool for ProotShellTool {
     }
 
     async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
         let cmd_str = args["command"]
             .as_str()
             .ok_or_else(|| DshError::ToolError("Falta el parámetro 'command'".to_string()))?;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "proot_shell", "status": "running", "detail": cmd_str }),
+        );
         if !rootfs::rootfs_ready(&self.proot.rootfs_dir) {
+            self.telemetry
+                .record_tool_call("proot_shell", started.elapsed().as_millis() as u64, false)
+                .await;
+            let _ = self.app.emit(
+                "agent-tool",
+                json!({ "tool": "proot_shell", "status": "error", "detail": "rootfs no listo" }),
+            );
             return Err(DshError::ToolError("El rootfs Ubuntu aún no está listo".to_string()));
         }
         let mut cmd = self.proot.build_command("/bin/sh", &["-c", cmd_str]);
-        let out = cmd
-            .output()
-            .await
-            .map_err(|e| DshError::ToolError(e.to_string()))?;
-        Ok(json!({
-            "exit_code": out.status.code(),
-            "stdout": String::from_utf8_lossy(&out.stdout),
-            "stderr": String::from_utf8_lossy(&out.stderr),
-        }))
+        let res = cmd.output().await.map_err(|e| DshError::ToolError(e.to_string()));
+        let ms = started.elapsed().as_millis() as u64;
+        match res {
+            Ok(out) => {
+                self.telemetry.record_tool_call("proot_shell", ms, true).await;
+                let _ = self.app.emit(
+                    "agent-tool",
+                    json!({ "tool": "proot_shell", "status": "done", "detail": cmd_str }),
+                );
+                Ok(json!({
+                    "exit_code": out.status.code(),
+                    "stdout": String::from_utf8_lossy(&out.stdout),
+                    "stderr": String::from_utf8_lossy(&out.stderr),
+                }))
+            }
+            Err(e) => {
+                self.telemetry.record_tool_call("proot_shell", ms, false).await;
+                let _ = self.app.emit(
+                    "agent-tool",
+                    json!({ "tool": "proot_shell", "status": "error", "detail": e.to_string() }),
+                );
+                Err(e)
+            }
+        }
     }
 }
 
 struct RootfsReadTool {
     rootfs_dir: PathBuf,
+    app: AppHandle,
+    telemetry: dsh_telemetry::Telemetry,
 }
 
 #[async_trait]
@@ -340,17 +371,31 @@ impl Tool for RootfsReadTool {
     }
 
     async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
         let path = args["path"]
             .as_str()
             .ok_or_else(|| DshError::ToolError("Falta el parámetro 'path'".to_string()))?;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "rootfs_read_file", "status": "running", "detail": path }),
+        );
         let file = resolve_rootfs_path(&self.rootfs_dir, path).map_err(DshError::ToolError)?;
-        let content = std::fs::read_to_string(&file).map_err(DshError::Io)?;
-        Ok(json!({ "path": path, "content": content }))
+        let res = std::fs::read_to_string(&file).map_err(DshError::Io);
+        self.telemetry
+            .record_tool_call("rootfs_read_file", started.elapsed().as_millis() as u64, res.is_ok())
+            .await;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "rootfs_read_file", "status": if res.is_ok() { "done" } else { "error" }, "detail": path }),
+        );
+        Ok(json!({ "path": path, "content": res? }))
     }
 }
 
 struct RootfsWriteTool {
     rootfs_dir: PathBuf,
+    app: AppHandle,
+    telemetry: dsh_telemetry::Telemetry,
 }
 
 #[async_trait]
@@ -375,24 +420,41 @@ impl Tool for RootfsWriteTool {
     }
 
     async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
         let path = args["path"]
             .as_str()
             .ok_or_else(|| DshError::ToolError("Falta el parámetro 'path'".to_string()))?;
         let content = args["content"]
             .as_str()
             .ok_or_else(|| DshError::ToolError("Falta el parámetro 'content'".to_string()))?;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "rootfs_write_file", "status": "running", "detail": path }),
+        );
         let file = resolve_rootfs_path(&self.rootfs_dir, path).map_err(DshError::ToolError)?;
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent).map_err(DshError::Io)?;
         }
-        std::fs::write(&file, content).map_err(DshError::Io)?;
+        let res = std::fs::write(&file, content).map_err(DshError::Io);
+        self.telemetry
+            .record_tool_call("rootfs_write_file", started.elapsed().as_millis() as u64, res.is_ok())
+            .await;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "rootfs_write_file", "status": if res.is_ok() { "done" } else { "error" }, "detail": path }),
+        );
+        res?;
         Ok(json!({ "ok": true, "path": path }))
     }
 }
 
 /// Envía un mensaje al agente (proveedor activo) y devuelve la respuesta.
 #[tauri::command]
-pub async fn agent_chat(state: State<'_, AppState>, message: String) -> Result<String, String> {
+pub async fn agent_chat(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message: String,
+) -> Result<String, String> {
     let settings = state.settings.lock().await.clone();
     let provider = settings.active_provider();
     if provider.api_key.trim().is_empty() && !provider.base_url.contains("127.0.0.1") {
@@ -419,12 +481,18 @@ pub async fn agent_chat(state: State<'_, AppState>, message: String) -> Result<S
         agent.push_system_message(system_prompt(&settings));
         agent.register_tool(Arc::new(ProotShellTool {
             proot: state.proot.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
         }));
         agent.register_tool(Arc::new(RootfsReadTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
         }));
         agent.register_tool(Arc::new(RootfsWriteTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
+            app,
+            telemetry: state.telemetry.clone(),
         }));
         *guard = Some(crate::AgentState { agent, signature });
     }
