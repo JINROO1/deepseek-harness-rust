@@ -7,6 +7,7 @@ mod settings;
 use crate::pty::PtyHandle;
 use crate::settings::Settings;
 use dsh_agent::Agent;
+use dsh_jobs::JobManager;
 use dsh_plugin_host::PluginHost;
 use dsh_proot::ProotConfig;
 use dsh_telemetry::Telemetry;
@@ -25,11 +26,13 @@ pub struct AppState {
     pub proot: ProotConfig,
     pub native_lib_dir: Option<PathBuf>,
     pub plugins_dir: PathBuf,
+    pub skills_dir: PathBuf,
     pub settings_path: PathBuf,
     pub settings: Arc<Mutex<Settings>>,
     pub agent: Arc<Mutex<Option<AgentState>>>,
     pub pty: Arc<StdMutex<Option<PtyHandle>>>,
     pub telemetry: Telemetry,
+    pub jobs: JobManager,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -78,6 +81,8 @@ pub fn run() {
             };
 
             let plugins_dir = data_dir.join("plugins");
+            let skills_dir = data_dir.join("skills");
+            let _ = std::fs::create_dir_all(&skills_dir);
             let settings_path = data_dir.join("settings.json");
             let loaded_settings = settings::load(&settings_path);
 
@@ -86,11 +91,13 @@ pub fn run() {
                 proot,
                 native_lib_dir,
                 plugins_dir,
+                skills_dir,
                 settings_path,
                 settings: Arc::new(Mutex::new(loaded_settings)),
                 agent: Arc::new(Mutex::new(None)),
                 pty: Arc::new(StdMutex::new(None)),
                 telemetry: Telemetry::new(),
+                jobs: JobManager::new(),
             });
             Ok(())
         })
@@ -108,6 +115,8 @@ pub fn run() {
             commands::agent_chat,
             commands::agent_reset,
             commands::get_telemetry,
+            commands::list_jobs,
+            commands::list_skills,
             pty::pty_open,
             pty::pty_write,
             pty::pty_resize,

@@ -302,6 +302,13 @@ impl Tool for ProotShellTool {
         let cmd_str = args["command"]
             .as_str()
             .ok_or_else(|| DshError::ToolError("Falta el parámetro 'command'".to_string()))?;
+        for blocked in ["rm -rf /", "mkfs.", ":(){"] {
+            if cmd_str.contains(blocked) {
+                return Err(DshError::SecurityError(format!(
+                    "Comando bloqueado por política de seguridad: contiene '{blocked}'"
+                )));
+            }
+        }
         let _ = self.app.emit(
             "agent-tool",
             json!({ "tool": "proot_shell", "status": "running", "detail": cmd_str }),
@@ -517,4 +524,16 @@ pub async fn get_telemetry(
     state: State<'_, AppState>,
 ) -> Result<dsh_telemetry::TelemetrySnapshot, String> {
     Ok(state.telemetry.snapshot().await)
+}
+
+/// Lista los trabajos registrados en segundo plano.
+#[tauri::command]
+pub async fn list_jobs(state: State<'_, AppState>) -> Result<Vec<dsh_jobs::JobRecord>, String> {
+    Ok(state.jobs.list().await)
+}
+
+/// Lista las skills (`*/SKILL.md`) instaladas en la app.
+#[tauri::command]
+pub async fn list_skills(state: State<'_, AppState>) -> Result<Vec<dsh_skill::Skill>, String> {
+    Ok(dsh_skill::load_skills(&state.skills_dir))
 }

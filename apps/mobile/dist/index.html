@@ -264,6 +264,10 @@
           <h3>Telemetría</h3>
           <p id="telemetry-info">Cargando métricas…</p>
         </div>
+        <div class="plugin-card" style="flex-direction:column;align-items:flex-start;gap:4px;">
+          <h3>Trabajos y Skills</h3>
+          <p id="jobs-skills-info">Cargando…</p>
+        </div>
         <div class="plugin-card" style="flex-direction:column;align-items:flex-start;gap:8px;">
           <h3>Paquetes Ubuntu (PRoot)</h3>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -687,6 +691,9 @@
         const tel = await invoke('get_telemetry');
         document.getElementById('telemetry-info').textContent =
           `Peticiones LLM: ${tel.llm_requests} · Herramientas: ${tel.tool_calls} · Errores: ${tel.tool_errors}`;
+        const [jobs, skills] = await Promise.all([invoke('list_jobs'), invoke('list_skills')]);
+        document.getElementById('jobs-skills-info').textContent =
+          `Trabajos: ${jobs.length} · Skills instaladas: ${skills.length}`;
       } catch (_) {}
     }
 
