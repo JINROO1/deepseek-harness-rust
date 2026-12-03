@@ -1635,7 +1635,7 @@ async fn ensure_agent(
     }));
     reg(&mut agent, &state.trace, Arc::new(TraceTool {
         trace: state.trace.clone(),
-        app,
+        app: app.clone(),
         telemetry: state.telemetry.clone(),
     }));
     *guard = Some(crate::AgentState { agent, signature });
