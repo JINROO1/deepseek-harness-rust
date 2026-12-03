@@ -117,6 +117,7 @@ pub fn run() {
             commands::get_telemetry,
             commands::list_jobs,
             commands::list_skills,
+            commands::export_chat_markdown,
             pty::pty_open,
             pty::pty_write,
             pty::pty_resize,

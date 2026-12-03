@@ -537,3 +537,20 @@ pub async fn list_jobs(state: State<'_, AppState>) -> Result<Vec<dsh_jobs::JobRe
 pub async fn list_skills(state: State<'_, AppState>) -> Result<Vec<dsh_skill::Skill>, String> {
     Ok(dsh_skill::load_skills(&state.skills_dir))
 }
+
+/// Exporta el historial de chat en Markdown dentro de `deliverables/`.
+#[tauri::command]
+pub async fn export_chat_markdown(
+    state: State<'_, AppState>,
+    markdown: String,
+) -> Result<String, String> {
+    let dir = state.skills_dir.parent().unwrap_or(&state.skills_dir).join("deliverables");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = dir.join(format!("chat-{ts}.md"));
+    std::fs::write(&path, markdown).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}
