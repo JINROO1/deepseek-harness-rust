@@ -23,6 +23,11 @@ dsh-plan = { path = "../../../crates/dsh-plan" }
 dsh-todo = { path = "../../../crates/dsh-todo" }
 dsh-schedule = { path = "../../../crates/dsh-schedule" }
 dsh-subagent = { path = "../../../crates/dsh-subagent" }
+dsh-mcp = { path = "../../../crates/dsh-mcp" }
+dsh-storage = { path = "../../../crates/dsh-storage" }
+dsh-lsp = { path = "../../../crates/dsh-lsp" }
+dsh-browser = { path = "../../../crates/dsh-browser" }
+dsh-interaction = { path = "../../../crates/dsh-interaction" }
 reqwest = { workspace = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

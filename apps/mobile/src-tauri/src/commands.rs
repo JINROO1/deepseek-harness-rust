@@ -1041,6 +1041,469 @@ impl Tool for SubagentTool {
     }
 }
 
+struct SessionSearchTool {
+    storage: Arc<std::sync::Mutex<Option<dsh_storage::SessionStore>>>,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for SessionSearchTool {
+    fn name(&self) -> &str {
+        "session_search"
+    }
+    fn description(&self) -> &str {
+        "Busca texto en conversaciones anteriores o lista las sesiones guardadas."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "query": { "type": "string", "description": "Texto a buscar; vacío para listar sesiones" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
+            }
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let query = args["query"].as_str().unwrap_or("").to_string();
+        let limit = args["limit"].as_u64().unwrap_or(20).clamp(1, 50) as usize;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "session_search", "status": "running", "detail": &query }),
+        );
+        let guard = self
+            .storage
+            .lock()
+            .map_err(|_| DshError::ToolError("Almacén de sesiones bloqueado".into()))?;
+        let store = guard
+            .as_ref()
+            .ok_or_else(|| DshError::ToolError("Sesiones no disponibles".into()))?;
+        let (hits, sessions) = if query.trim().is_empty() {
+            (Vec::new(), store.list_sessions()?)
+        } else {
+            (store.search(&query, limit)?, Vec::new())
+        };
+        drop(guard);
+        self.telemetry
+            .record_tool_call("session_search", started.elapsed().as_millis() as u64, true)
+            .await;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "session_search", "status": "done", "detail": &query }),
+        );
+        Ok(json!({ "hits": hits, "sessions": sessions }))
+    }
+}
+
+struct LspSymbolsTool {
+    rootfs_dir: PathBuf,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for LspSymbolsTool {
+    fn name(&self) -> &str {
+        "lsp_symbols"
+    }
+    fn description(&self) -> &str {
+        "Extrae definiciones (fn, struct, class, def, ...) y su número de línea de un fichero del rootfs."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": { "path": { "type": "string" } },
+            "required": ["path"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let rel = args["path"]
+            .as_str()
+            .ok_or_else(|| DshError::ToolError("Falta 'path'".into()))?;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "lsp_symbols", "status": "running", "detail": rel }),
+        );
+        let rel = rel.trim_start_matches('/');
+        let base = std::fs::canonicalize(&self.rootfs_dir).map_err(DshError::Io)?;
+        let target = std::fs::canonicalize(self.rootfs_dir.join(rel)).map_err(DshError::Io)?;
+        if !target.starts_with(&base) {
+            return Err(DshError::ToolError("Ruta fuera del rootfs".into()));
+        }
+        let content = std::fs::read_to_string(&target).map_err(DshError::Io)?;
+        let mut symbols = Vec::new();
+        for (idx, line) in content.lines().enumerate() {
+            let trimmed = line.trim_start();
+            let is_symbol = [
+                "pub fn ", "fn ", "pub struct ", "struct ", "pub enum ", "enum ", "impl ",
+                "pub trait ", "trait ", "def ", "class ", "async fn ", "public ", "private ",
+            ]
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix));
+            if is_symbol {
+                symbols.push(json!({
+                    "line": idx + 1,
+                    "signature": trimmed.chars().take(160).collect::<String>()
+                }));
+            }
+        }
+        self.telemetry
+            .record_tool_call("lsp_symbols", started.elapsed().as_millis() as u64, true)
+            .await;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "lsp_symbols", "status": "done", "detail": rel }),
+        );
+        let request = dsh_lsp::LspRequest::new(
+            1,
+            "textDocument/documentSymbol",
+            json!({ "textDocument": { "uri": format!("file:///{}", rel) } }),
+        );
+        let frame = request.encode_frame().ok();
+        Ok(json!({ "path": rel, "symbols": symbols, "lsp_request": frame }))
+    }
+}
+
+struct BrowserFetchTool {
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for BrowserFetchTool {
+    fn name(&self) -> &str {
+        "browser_fetch"
+    }
+    fn description(&self) -> &str {
+        "Descarga una página web, elimina etiquetas HTML y devuelve texto plano (hasta 12 KB)."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": { "url": { "type": "string" } },
+            "required": ["url"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let url = args["url"]
+            .as_str()
+            .ok_or_else(|| DshError::ToolError("Falta 'url'".into()))?;
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err(DshError::ToolError("URL debe empezar por http:// o https://".into()));
+        }
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "browser_fetch", "status": "running", "detail": url }),
+        );
+        let result = dsh_browser::BrowserClient::new().fetch(url).await;
+        let ms = started.elapsed().as_millis() as u64;
+        self.telemetry
+            .record_tool_call("browser_fetch", ms, result.is_ok())
+            .await;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "browser_fetch", "status": "done", "detail": url }),
+        );
+        let snapshot = result?;
+        let text = html_to_text(&snapshot.body);
+        Ok(json!({
+            "url": snapshot.url,
+            "status": snapshot.status,
+            "text": text.chars().take(12_000).collect::<String>(),
+            "truncated": text.chars().count() > 12_000
+        }))
+    }
+}
+
+/// Convierte HTML en texto plano legible (sin dependencias externas).
+fn html_to_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len() / 2);
+    let mut in_tag = false;
+    let mut last_was_space = false;
+    let mut i = 0;
+    let chars: Vec<char> = html.chars().collect();
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '<' {
+            // Saltar bloques script/style completos.
+            let rest: String = chars[i..].iter().take(9).collect::<String>().to_ascii_lowercase();
+            let skip_to = if rest.starts_with("<script") {
+                Some("</script>")
+            } else if rest.starts_with("<style") {
+                Some("</style>")
+            } else if rest.starts_with("<noscript") {
+                Some("</noscript>")
+            } else {
+                None
+            };
+            if let Some(tag) = skip_to {
+                let hay: String = chars[i..].iter().collect();
+                if let Some(pos) = hay.to_ascii_lowercase().find(tag) {
+                    let skip_chars = hay[..pos + tag.len()].chars().count();
+                    i += skip_chars;
+                    continue;
+                }
+            }
+            in_tag = true;
+            i += 1;
+            continue;
+        }
+        if c == '>' {
+            in_tag = false;
+            i += 1;
+            continue;
+        }
+        if in_tag {
+            i += 1;
+            continue;
+        }
+        if c.is_whitespace() {
+            if !last_was_space {
+                out.push(' ');
+                last_was_space = true;
+            }
+        } else {
+            out.push(c);
+            last_was_space = false;
+        }
+        i += 1;
+    }
+    out.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .trim()
+        .to_string()
+}
+
+struct McpCallTool {
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for McpCallTool {
+    fn name(&self) -> &str {
+        "mcp_call"
+    }
+    fn description(&self) -> &str {
+        "Envía una petición JSON-RPC 2.0 a un servidor MCP por stdio y devuelve la respuesta."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "program": { "type": "string", "description": "Ejecutable del servidor MCP" },
+                "args": { "type": "array", "items": { "type": "string" } },
+                "method": { "type": "string", "description": "p. ej. tools/list o tools/call" },
+                "params": { "type": "object" }
+            },
+            "required": ["program", "method"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let program = args["program"]
+            .as_str()
+            .ok_or_else(|| DshError::ToolError("Falta 'program'".into()))?
+            .to_string();
+        let method = args["method"]
+            .as_str()
+            .ok_or_else(|| DshError::ToolError("Falta 'method'".into()))?
+            .to_string();
+        let argv: Vec<String> = args["args"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let params = if args["params"].is_null() {
+            None
+        } else {
+            Some(args["params"].clone())
+        };
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "mcp_call", "status": "running", "detail": format!("{method} → {program}") }),
+        );
+        let result = dsh_mcp::mcp_request(&program, &argv, &method, params).await;
+        let ms = started.elapsed().as_millis() as u64;
+        self.telemetry
+            .record_tool_call("mcp_call", ms, result.is_ok())
+            .await;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "mcp_call", "status": "done", "detail": &method }),
+        );
+        result
+    }
+}
+
+struct AskUserTool {
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for AskUserTool {
+    fn name(&self) -> &str {
+        "ask_user"
+    }
+    fn description(&self) -> &str {
+        "Pide confirmación al usuario antes de una acción sensible o destructiva."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "question": { "type": "string" },
+                "options": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["question"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let question = args["question"]
+            .as_str()
+            .ok_or_else(|| DshError::ToolError("Falta 'question'".into()))?;
+        let options: Vec<String> = args["options"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_else(|| vec!["Sí".to_string(), "No".to_string()]);
+        let prompt = dsh_interaction::InteractionPrompt::new(question, options);
+        // La UI escucha `agent-ask` y responde con `answer_interaction`.
+        let _ = self.app.emit("agent-ask", &prompt);
+        self.telemetry
+            .record_tool_call("ask_user", started.elapsed().as_millis() as u64, true)
+            .await;
+        Ok(json!({
+            "prompt_id": prompt.id.to_string(),
+            "question": prompt.question,
+            "options": prompt.options,
+            "note": "Pregunta enviada a la UI; espera la respuesta del usuario."
+        }))
+    }
+}
+
+
+/// Envuelve una herramienta para registrar cada ejecución en la traza de la app.
+struct TracedTool {
+    inner: Arc<dyn Tool>,
+    trace: Arc<tokio::sync::Mutex<Vec<Value>>>,
+}
+
+#[async_trait::async_trait]
+impl Tool for TracedTool {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    fn description(&self) -> &str {
+        self.inner.description()
+    }
+    fn parameters_schema(&self) -> Value {
+        self.inner.parameters_schema()
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let result = self.inner.execute(args).await;
+        let entry = json!({
+            "tool": self.inner.name(),
+            "duration_ms": started.elapsed().as_millis() as u64,
+            "ok": result.is_ok(),
+            "error": result.as_ref().err().map(|e| e.to_string()),
+            "ts": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        });
+        record_trace(&self.trace, entry).await;
+        result
+    }
+}
+
+/// Registra una herramienta envolviéndola en [`TracedTool`].
+fn reg(
+    agent: &mut Agent,
+    trace: &Arc<tokio::sync::Mutex<Vec<Value>>>,
+    tool: Arc<dyn Tool>,
+) {
+    agent.register_tool(Arc::new(TracedTool {
+        inner: tool,
+        trace: trace.clone(),
+    }));
+}
+
+/// Añade una entrada a la traza de ejecución (usada por la vista de trayectoria).
+pub async fn record_trace(trace: &Arc<tokio::sync::Mutex<Vec<Value>>>, entry: Value) {
+    let mut guard = trace.lock().await;
+    guard.push(entry);
+    const MAX: usize = 500;
+    if guard.len() > MAX {
+        let drain = guard.len() - MAX;
+        guard.drain(0..drain);
+    }
+}
+
+struct TraceTool {
+    trace: Arc<tokio::sync::Mutex<Vec<Value>>>,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for TraceTool {
+    fn name(&self) -> &str {
+        "trace_list"
+    }
+    fn description(&self) -> &str {
+        "Devuelve la traza de ejecución (llamadas a herramientas con duración y resultado)."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "clear": { "type": "boolean" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+            }
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let limit = args["limit"].as_u64().unwrap_or(50).clamp(1, 200) as usize;
+        let clear = args["clear"].as_bool().unwrap_or(false);
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "trace_list", "status": "running", "detail": "trace" }),
+        );
+        let mut guard = self.trace.lock().await;
+        let entries: Vec<Value> = guard.iter().rev().take(limit).cloned().collect();
+        if clear {
+            guard.clear();
+        }
+        drop(guard);
+        self.telemetry
+            .record_tool_call("trace_list", started.elapsed().as_millis() as u64, true)
+            .await;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "trace_list", "status": "done", "detail": "trace" }),
+        );
+        Ok(json!({ "entries": entries }))
+    }
+}
+
 /// Envía un mensaje al agente (proveedor activo) y devuelve la respuesta.
 #[tauri::command]
 pub async fn agent_chat(
@@ -1072,56 +1535,56 @@ pub async fn agent_chat(
         };
         let mut agent = Agent::new(client, config);
         agent.push_system_message(system_prompt(&settings));
-        agent.register_tool(Arc::new(ProotShellTool {
+        reg(&mut agent, &state.trace, Arc::new(ProotShellTool {
             proot: state.proot.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(RootfsReadTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(RootfsReadTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(RootfsWriteTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(RootfsWriteTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(RootfsEditTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(RootfsEditTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(RootfsSearchTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(RootfsSearchTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(HttpFetchTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(HttpFetchTool {
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(PlanTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(PlanTool {
             plans: Arc::new(tokio::sync::Mutex::new(Vec::new())),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(RootfsGlobTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(RootfsGlobTool {
             rootfs_dir: state.proot.rootfs_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(SkillListTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(SkillListTool {
             skills_dir: state.skills_dir.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(JobListTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(JobListTool {
             jobs: state.jobs.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(DeliverableSaveTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(DeliverableSaveTool {
             deliverables_dir: state
                 .skills_dir
                 .parent()
@@ -1129,28 +1592,55 @@ pub async fn agent_chat(
                 .join("deliverables"),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(TelemetryTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(TelemetryTool {
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(TodoTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(TodoTool {
             todos: state.todos.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(ScheduleTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(ScheduleTool {
             schedules: state.schedules.clone(),
             app: app.clone(),
             telemetry: state.telemetry.clone(),
-        }));
-        agent.register_tool(Arc::new(SubagentTool {
+        });
+        reg(&mut agent, &state.trace, Arc::new(SubagentTool {
             client: DeepSeekClient::new(provider.api_key.clone())
                 .with_base_url(provider.base_url.clone()),
             model: provider.model.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        });
+        reg(&mut agent, &state.trace, Arc::new(SessionSearchTool {
+            storage: state.storage.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        });
+        reg(&mut agent, &state.trace, Arc::new(LspSymbolsTool {
+            rootfs_dir: state.proot.rootfs_dir.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        });
+        reg(&mut agent, &state.trace, Arc::new(BrowserFetchTool {
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        });
+        reg(&mut agent, &state.trace, Arc::new(McpCallTool {
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        });
+        reg(&mut agent, &state.trace, Arc::new(AskUserTool {
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        });
+        reg(&mut agent, &state.trace, Arc::new(TraceTool {
+            trace: state.trace.clone(),
             app,
             telemetry: state.telemetry.clone(),
-        }));
+        });
         *guard = Some(crate::AgentState { agent, signature });
     }
 
@@ -1165,6 +1655,64 @@ pub async fn agent_chat(
 #[tauri::command]
 pub async fn agent_reset(state: State<'_, AppState>) -> Result<(), String> {
     *state.agent.lock().await = None;
+    Ok(())
+}
+
+/// Lista las sesiones guardadas en SQLite (`session-query`).
+#[tauri::command]
+pub async fn list_sessions(
+    state: State<'_, AppState>,
+) -> Result<Vec<dsh_storage::SessionSummary>, String> {
+    let guard = state.storage.lock().map_err(|e| e.to_string())?;
+    let store = guard.as_ref().ok_or_else(|| "Sesiones no disponibles".to_string())?;
+    store.list_sessions().map_err(|e| e.to_string())
+}
+
+/// Busca texto en conversaciones anteriores (`session-query`).
+#[tauri::command]
+pub async fn search_sessions(
+    state: State<'_, AppState>,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<dsh_storage::SessionHit>, String> {
+    let guard = state.storage.lock().map_err(|e| e.to_string())?;
+    let store = guard.as_ref().ok_or_else(|| "Sesiones no disponibles".to_string())?;
+    store
+        .search(&query, limit.unwrap_or(20).clamp(1, 50))
+        .map_err(|e| e.to_string())
+}
+
+/// Devuelve la traza de ejecución (`trace_list`) más reciente.
+#[tauri::command]
+pub async fn list_trace(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<Value>, String> {
+    let trace = state.trace.lock().await;
+    let limit = limit.unwrap_or(50).clamp(1, 200);
+    Ok(trace.iter().rev().take(limit).cloned().collect())
+}
+
+/// Registra la respuesta del usuario a una pregunta `ask_user`.
+#[tauri::command]
+pub async fn answer_interaction(
+    state: State<'_, AppState>,
+    prompt_id: String,
+    selected: String,
+) -> Result<(), String> {
+    state
+        .trace
+        .lock()
+        .await
+        .push(json!({
+            "tool": "ask_user",
+            "prompt_id": prompt_id,
+            "answer": selected,
+            "ts": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        }));
     Ok(())
 }
 

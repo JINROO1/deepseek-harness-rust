@@ -10,6 +10,7 @@ use dsh_agent::Agent;
 use dsh_jobs::JobManager;
 use dsh_plugin_host::PluginHost;
 use dsh_schedule::ScheduleStore;
+use dsh_storage::SessionStore;
 use dsh_todo::TodoStore;
 use dsh_proot::ProotConfig;
 use dsh_telemetry::Telemetry;
@@ -37,6 +38,10 @@ pub struct AppState {
     pub jobs: JobManager,
     pub todos: TodoStore,
     pub schedules: ScheduleStore,
+    /// Sesiones persistidas en SQLite (`filesDir/sessions.db`).
+    pub storage: Arc<StdMutex<Option<SessionStore>>>,
+    /// Traza de ejecución (llamadas a herramientas) para la vista de trayectoria.
+    pub trace: Arc<Mutex<Vec<serde_json::Value>>>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -88,6 +93,7 @@ pub fn run() {
             let skills_dir = data_dir.join("skills");
             let _ = std::fs::create_dir_all(&skills_dir);
             let settings_path = data_dir.join("settings.json");
+            let storage = SessionStore::open(data_dir.join("sessions.db")).ok();
             let loaded_settings = settings::load(&settings_path);
 
             app.manage(AppState {
@@ -104,6 +110,8 @@ pub fn run() {
                 jobs: JobManager::new(),
                 todos: TodoStore::new(),
                 schedules: ScheduleStore::new(),
+                storage: Arc::new(StdMutex::new(storage)),
+                trace: Arc::new(Mutex::new(Vec::new())),
             });
             Ok(())
         })
@@ -125,6 +133,10 @@ pub fn run() {
             commands::list_skills,
             commands::list_todos,
             commands::list_schedules,
+            commands::list_sessions,
+            commands::search_sessions,
+            commands::list_trace,
+            commands::answer_interaction,
             commands::export_chat_markdown,
             pty::pty_open,
             pty::pty_write,

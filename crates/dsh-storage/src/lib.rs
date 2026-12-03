@@ -6,6 +6,49 @@ pub struct SessionStore {
     conn: Connection,
 }
 
+/// Resumen de una sesión almacenada.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionSummary {
+    pub session_id: String,
+    pub messages: i64,
+    pub last_activity: i64,
+}
+
+/// Coincidencia de búsqueda dentro de las sesiones.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionHit {
+    pub session_id: String,
+    pub role: String,
+    pub snippet: String,
+    pub created_at: i64,
+}
+
+/// Recorta `content` alrededor de `query` para devolver un fragmento legible.
+fn snippet(content: &str, query: &str) -> String {
+    const WINDOW: usize = 120;
+    let lower = content.to_lowercase();
+    let needle = query.trim().to_lowercase();
+    let center = if needle.is_empty() {
+        0
+    } else {
+        lower.find(&needle).unwrap_or(0)
+    };
+    let start = center.saturating_sub(WINDOW / 2);
+    let mut out: String = content
+        .chars()
+        .skip(start)
+        .take(WINDOW)
+        .collect::<String>()
+        .replace('\n', " ");
+    if start > 0 {
+        out.insert(0, '…');
+    }
+    if content.chars().count() > start + WINDOW {
+        out.push('…');
+    }
+    out
+}
+
 impl SessionStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path).map_err(|e| DshError::Io(std::io::Error::other(e)))?;
@@ -31,6 +74,66 @@ impl SessionStore {
             )
             .map_err(|e| DshError::Io(std::io::Error::other(e)))?;
         Ok(())
+    }
+
+    /// Lista las sesiones guardadas con su número de mensajes y última actividad.
+    pub fn list_sessions(&self) -> Result<Vec<SessionSummary>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT session_id, COUNT(*), COALESCE(MAX(created_at), 0)
+                 FROM messages GROUP BY session_id ORDER BY 3 DESC",
+            )
+            .map_err(|e| DshError::Io(std::io::Error::other(e)))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(SessionSummary {
+                    session_id: row.get(0)?,
+                    messages: row.get(1)?,
+                    last_activity: row.get(2)?,
+                })
+            })
+            .map_err(|e| DshError::Io(std::io::Error::other(e)))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| DshError::Io(std::io::Error::other(e)))?);
+        }
+        Ok(out)
+    }
+
+    /// Busca `query` (sin distinguir mayúsculas) en el contenido de los mensajes.
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SessionHit>> {
+        let pattern = format!("%{}%", query.trim());
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT session_id, payload, created_at FROM messages
+                 WHERE payload LIKE ?1 ORDER BY created_at DESC LIMIT ?2",
+            )
+            .map_err(|e| DshError::Io(std::io::Error::other(e)))?;
+        let rows = stmt
+            .query_map(params![pattern, limit as i64], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(|e| DshError::Io(std::io::Error::other(e)))?;
+        let mut hits = Vec::new();
+        for r in rows {
+            let (session_id, payload, created_at) =
+                r.map_err(|e| DshError::Io(std::io::Error::other(e)))?;
+            let msg: Message = serde_json::from_str(&payload)
+                .map_err(|e| DshError::Io(std::io::Error::other(e)))?;
+            hits.push(SessionHit {
+                session_id,
+                role: format!("{:?}", msg.role),
+                snippet: snippet(&msg.content, query),
+                created_at,
+            });
+        }
+        Ok(hits)
     }
 
     pub fn load_session(&self, session_id: &str) -> Result<Vec<Message>> {
