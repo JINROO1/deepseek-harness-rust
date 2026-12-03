@@ -489,12 +489,12 @@ impl Tool for RootfsEditTool {
         let file = resolve_rootfs_path(&self.rootfs_dir, path).map_err(DshError::ToolError)?;
         let content = std::fs::read_to_string(&file).map_err(DshError::Io)?;
         if !content.contains(old_text) {
-            self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, false).await;
+            self.telemetry.record_tool_call("rootfs_edit_file", started.elapsed().as_millis() as u64, false).await;
             return Err(DshError::ToolError("old_text no encontrado en el fichero".into()));
         }
         let updated = content.replacen(old_text, new_text, 1);
         std::fs::write(&file, updated).map_err(DshError::Io)?;
-        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        self.telemetry.record_tool_call("rootfs_edit_file", started.elapsed().as_millis() as u64, true).await;
         let _ = self.app.emit("agent-tool", json!({ "tool": "rootfs_edit_file", "status": "done", "detail": path }));
         Ok(json!({ "ok": true, "path": path }))
     }
@@ -550,7 +550,7 @@ impl Tool for RootfsSearchTool {
                 }
             }
         }
-        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        self.telemetry.record_tool_call("rootfs_search", started.elapsed().as_millis() as u64, true).await;
         let _ = self.app.emit("agent-tool", json!({ "tool": "rootfs_search", "status": "done", "detail": query }));
         Ok(json!({ "matches": hits }))
     }
@@ -584,7 +584,7 @@ impl Tool for HttpFetchTool {
         let status = resp.status().as_u16();
         let body = resp.text().await.unwrap_or_default();
         let truncated: String = body.chars().take(16_000).collect();
-        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        self.telemetry.record_tool_call("http_fetch", started.elapsed().as_millis() as u64, true).await;
         let _ = self.app.emit("agent-tool", json!({ "tool": "http_fetch", "status": "done", "detail": url }));
         Ok(json!({ "status": status, "body": truncated }))
     }
@@ -629,7 +629,7 @@ impl Tool for PlanTool {
             _ => {}
         }
         let list = guard.clone();
-        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        self.telemetry.record_tool_call("plan_manage", started.elapsed().as_millis() as u64, true).await;
         let _ = self.app.emit("agent-tool", json!({ "tool": "plan_manage", "status": "done", "detail": action }));
         Ok(json!({ "steps": list }))
     }
@@ -684,7 +684,7 @@ impl Tool for RootfsGlobTool {
                 }
             }
         }
-        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        self.telemetry.record_tool_call("rootfs_glob", started.elapsed().as_millis() as u64, true).await;
         let _ = self.app.emit("agent-tool", json!({ "tool": "rootfs_glob", "status": "done", "detail": path }));
         Ok(json!({ "files": files }))
     }
@@ -711,7 +711,7 @@ impl Tool for SkillListTool {
         let started = std::time::Instant::now();
         let _ = self.app.emit("agent-tool", json!({ "tool": "skill_list", "status": "running", "detail": "skills" }));
         let skills = dsh_skill::load_skills(&self.skills_dir);
-        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        self.telemetry.record_tool_call("skill_list", started.elapsed().as_millis() as u64, true).await;
         let _ = self.app.emit("agent-tool", json!({ "tool": "skill_list", "status": "done", "detail": "skills" }));
         Ok(json!({ "skills": skills }))
     }
@@ -738,7 +738,7 @@ impl Tool for JobListTool {
         let started = std::time::Instant::now();
         let _ = self.app.emit("agent-tool", json!({ "tool": "job_list", "status": "running", "detail": "jobs" }));
         let list = self.jobs.list().await;
-        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        self.telemetry.record_tool_call("job_list", started.elapsed().as_millis() as u64, true).await;
         let _ = self.app.emit("agent-tool", json!({ "tool": "job_list", "status": "done", "detail": "jobs" }));
         Ok(json!({ "jobs": list }))
     }
@@ -777,7 +777,7 @@ impl Tool for DeliverableSaveTool {
         std::fs::create_dir_all(&self.deliverables_dir).map_err(DshError::Io)?;
         let path = self.deliverables_dir.join(&safe_name);
         std::fs::write(&path, content).map_err(DshError::Io)?;
-        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        self.telemetry.record_tool_call("deliverable_save", started.elapsed().as_millis() as u64, true).await;
         let _ = self.app.emit("agent-tool", json!({ "tool": "deliverable_save", "status": "done", "detail": &safe_name }));
         Ok(json!({ "ok": true, "path": path.display().to_string() }))
     }
@@ -819,39 +819,85 @@ impl Tool for TodoTool {
         "todo_manage"
     }
     fn description(&self) -> &str {
-        "Añade, completa o lista tareas pendientes del agente."
+        "Añade, actualiza, elimina o lista las tareas pendientes del agente."
     }
     fn parameters_schema(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "action": { "type": "string", "enum": ["add", "done", "list"] },
-                "title": { "type": "string" },
-                "id": { "type": "string" }
+                "action": { "type": "string", "enum": ["add", "set_status", "done", "remove", "clear", "list"] },
+                "title": { "type": "string", "description": "Título de la tarea (action=add)" },
+                "id": { "type": "string", "description": "Identificador de la tarea" },
+                "status": { "type": "string", "enum": ["pending", "in_progress", "done", "blocked"] }
             },
             "required": ["action"]
         })
     }
     async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
         let started = std::time::Instant::now();
-        let action = args["action"].as_str().unwrap_or("list");
-        let _ = self.app.emit("agent-tool", json!({ "tool": "todo_manage", "status": "running", "detail": action }));
-        match action {
-            "add" => {
-                let title = args["title"].as_str().unwrap_or("Tarea");
-                self.todos.add(title).await;
-            }
-            "done" => {
-                if let Some(id) = args["id"].as_str() {
-                    self.todos.set_status(id, dsh_todo::TodoStatus::Done).await;
+        let action = args["action"].as_str().unwrap_or("list").to_string();
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "todo_manage", "status": "running", "detail": &action }),
+        );
+        let result: dsh_core::Result<()> = async {
+            match action.as_str() {
+                "add" => {
+                    let title = args["title"]
+                        .as_str()
+                        .ok_or_else(|| DshError::ToolError("Falta 'title'".into()))?;
+                    self.todos.add(title).await;
+                    Ok(())
                 }
+                "set_status" => {
+                    let id = args["id"]
+                        .as_str()
+                        .ok_or_else(|| DshError::ToolError("Falta 'id'".into()))?;
+                    let status = dsh_todo::TodoStatus::parse(
+                        args["status"].as_str().unwrap_or("pending"),
+                    )
+                    .ok_or_else(|| DshError::ToolError("Estado de tarea no válido".into()))?;
+                    if !self.todos.set_status(id, status).await {
+                        return Err(DshError::ToolError(format!("Tarea no encontrada: {id}")));
+                    }
+                    Ok(())
+                }
+                "done" => {
+                    let id = args["id"]
+                        .as_str()
+                        .ok_or_else(|| DshError::ToolError("Falta 'id'".into()))?;
+                    if !self.todos.set_status(id, dsh_todo::TodoStatus::Done).await {
+                        return Err(DshError::ToolError(format!("Tarea no encontrada: {id}")));
+                    }
+                    Ok(())
+                }
+                "remove" => {
+                    let id = args["id"]
+                        .as_str()
+                        .ok_or_else(|| DshError::ToolError("Falta 'id'".into()))?;
+                    let _ = self.todos.remove(id).await;
+                    Ok(())
+                }
+                "clear" => {
+                    self.todos.clear().await;
+                    Ok(())
+                }
+                "list" => Ok(()),
+                other => Err(DshError::ToolError(format!("Acción desconocida: {other}"))),
             }
-            _ => {}
         }
+        .await;
         let items = self.todos.list().await;
-        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
-        let _ = self.app.emit("agent-tool", json!({ "tool": "todo_manage", "status": "done", "detail": action }));
-        Ok(json!({ "todos": items }))
+        let summary = dsh_todo::TodoSummary::of(&items);
+        self.telemetry
+            .record_tool_call("todo_manage", started.elapsed().as_millis() as u64, result.is_ok())
+            .await;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "todo_manage", "status": "done", "detail": &action }),
+        );
+        result?;
+        Ok(json!({ "todos": items, "summary": summary }))
     }
 }
 
@@ -867,36 +913,72 @@ impl Tool for ScheduleTool {
         "schedule_task"
     }
     fn description(&self) -> &str {
-        "Programa o lista tareas recurrentes."
+        "Programa, pausa, elimina o lista tareas recurrentes (cron de 5 campos o intervalo en segundos)."
     }
     fn parameters_schema(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "action": { "type": "string", "enum": ["add", "list"] },
+                "action": { "type": "string", "enum": ["add", "enable", "disable", "remove", "list"] },
                 "name": { "type": "string" },
-                "cron": { "type": "string" },
-                "command": { "type": "string" }
+                "cron": { "type": "string", "description": "Cron de 5 campos o segundos, p. ej. \"0 9 * * *\" o \"3600\"" },
+                "command": { "type": "string" },
+                "id": { "type": "string" }
             },
             "required": ["action"]
         })
     }
     async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
         let started = std::time::Instant::now();
-        let action = args["action"].as_str().unwrap_or("list");
-        let _ = self.app.emit("agent-tool", json!({ "tool": "schedule_task", "status": "running", "detail": action }));
-        if action == "add" {
-            self.schedules
-                .add(
-                    args["name"].as_str().unwrap_or("Tarea"),
-                    args["cron"].as_str().unwrap_or("0 * * * *"),
-                    args["command"].as_str().unwrap_or("echo ok"),
-                )
-                .await;
+        let action = args["action"].as_str().unwrap_or("list").to_string();
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "schedule_task", "status": "running", "detail": &action }),
+        );
+        let result: dsh_core::Result<()> = async {
+            match action.as_str() {
+                "add" => {
+                    let name = args["name"]
+                        .as_str()
+                        .ok_or_else(|| DshError::ToolError("Falta 'name'".into()))?;
+                    let command = args["command"]
+                        .as_str()
+                        .ok_or_else(|| DshError::ToolError("Falta 'command'".into()))?;
+                    self.schedules
+                        .add(name, args["cron"].as_str().unwrap_or("0 * * * *"), command)
+                        .await;
+                    Ok(())
+                }
+                "enable" | "disable" => {
+                    let id = args["id"]
+                        .as_str()
+                        .ok_or_else(|| DshError::ToolError("Falta 'id'".into()))?;
+                    if !self.schedules.set_enabled(id, action == "enable").await {
+                        return Err(DshError::ToolError(format!("Tarea no encontrada: {id}")));
+                    }
+                    Ok(())
+                }
+                "remove" => {
+                    let id = args["id"]
+                        .as_str()
+                        .ok_or_else(|| DshError::ToolError("Falta 'id'".into()))?;
+                    let _ = self.schedules.remove(id).await;
+                    Ok(())
+                }
+                "list" => Ok(()),
+                other => Err(DshError::ToolError(format!("Acción desconocida: {other}"))),
+            }
         }
+        .await;
         let tasks = self.schedules.list().await;
-        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
-        let _ = self.app.emit("agent-tool", json!({ "tool": "schedule_task", "status": "done", "detail": action }));
+        self.telemetry
+            .record_tool_call("schedule_task", started.elapsed().as_millis() as u64, result.is_ok())
+            .await;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "schedule_task", "status": "done", "detail": &action }),
+        );
+        result?;
         Ok(json!({ "tasks": tasks }))
     }
 }
@@ -925,23 +1007,36 @@ impl Tool for SubagentTool {
     }
     async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
         let started = std::time::Instant::now();
-        let task = args["task"].as_str().ok_or_else(|| DshError::ToolError("Falta 'task'".into()))?;
-        let _ = self.app.emit("agent-tool", json!({ "tool": "subagent_spawn", "status": "running", "detail": task }));
+        let task = args["task"]
+            .as_str()
+            .ok_or_else(|| DshError::ToolError("Falta 'task'".into()))?
+            .to_string();
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "subagent_spawn", "status": "running", "detail": &task }),
+        );
         let cfg = AgentConfig {
             model: self.model.clone(),
-            preset: Preset::Balanced,
+            preset: Preset::Standard,
             max_turns: 4,
         };
-        let res = dsh_subagent::run_subagent(
+        let result = dsh_subagent::run_subagent(
             self.client.clone(),
             cfg,
-            "Eres un subagente de DeepSeek Harness. Resuelve la subtarea de forma concisa.",
-            task,
+            dsh_subagent::DEFAULT_SUBAGENT_PROMPT,
+            &task,
         )
-        .await?;
-        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
-        let _ = self.app.emit("agent-tool", json!({ "tool": "subagent_spawn", "status": "done", "detail": task }));
-        Ok(serde_json::to_value(res).unwrap_or_else(|_| json!({})))
+        .await;
+        let ms = started.elapsed().as_millis() as u64;
+        self.telemetry
+            .record_tool_call("subagent_spawn", ms, result.is_ok())
+            .await;
+        let _ = self.app.emit(
+            "agent-tool",
+            json!({ "tool": "subagent_spawn", "status": "done", "detail": &task }),
+        );
+        let res = result?;
+        Ok(json!({ "id": res.id, "task": res.task, "output": res.output }))
     }
 }
 
@@ -1022,6 +1117,36 @@ pub async fn agent_chat(
         }));
         agent.register_tool(Arc::new(JobListTool {
             jobs: state.jobs.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        }));
+        agent.register_tool(Arc::new(DeliverableSaveTool {
+            deliverables_dir: state
+                .skills_dir
+                .parent()
+                .unwrap_or(&state.skills_dir)
+                .join("deliverables"),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        }));
+        agent.register_tool(Arc::new(TelemetryTool {
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        }));
+        agent.register_tool(Arc::new(TodoTool {
+            todos: state.todos.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        }));
+        agent.register_tool(Arc::new(ScheduleTool {
+            schedules: state.schedules.clone(),
+            app: app.clone(),
+            telemetry: state.telemetry.clone(),
+        }));
+        agent.register_tool(Arc::new(SubagentTool {
+            client: DeepSeekClient::new(provider.api_key.clone())
+                .with_base_url(provider.base_url.clone()),
+            model: provider.model.clone(),
             app,
             telemetry: state.telemetry.clone(),
         }));

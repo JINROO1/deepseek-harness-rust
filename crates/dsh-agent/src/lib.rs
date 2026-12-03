@@ -1,5 +1,6 @@
-use dsh_core::{Message, Preset, Result, Role, Tool};
-use dsh_llm::{ChatRequest, DeepSeekClient};
+use dsh_core::{DshError, Message, Preset, Result, Role, Tool, ToolCall};
+use dsh_llm::{ChatRequest, DeepSeekClient, FunctionDefinition, ToolDefinition};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -56,20 +57,59 @@ impl Agent {
         });
     }
 
+    /// Inserta un mensaje de sistema (instrucciones iniciales) al principio del historial.
+    pub fn push_system_message(&mut self, content: impl Into<String>) {
+        self.history.insert(
+            0,
+            Message {
+                id: Uuid::new_v4(),
+                role: Role::System,
+                content: content.into(),
+                reasoning_content: None,
+                tool_calls: None,
+                tool_call_id: None,
+            },
+        );
+    }
+
+    /// Vacía el historial de la conversación.
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+    }
+
+    fn tool_definitions(&self) -> Option<Vec<ToolDefinition>> {
+        if self.tools.is_empty() {
+            return None;
+        }
+        let defs = self
+            .tools
+            .values()
+            .map(|t| ToolDefinition {
+                kind: "function".to_string(),
+                function: FunctionDefinition {
+                    name: t.name().to_string(),
+                    description: t.description().to_string(),
+                    parameters: t.parameters_schema(),
+                },
+            })
+            .collect();
+        Some(defs)
+    }
+
+    /// Ejecuta un único paso hacia el LLM (sin bucle automático de herramientas).
     pub async fn step(&mut self) -> Result<String> {
         let req = ChatRequest {
             model: self.config.model.clone(),
             messages: self.history.clone(),
             stream: false,
+            tools: self.tool_definitions(),
         };
         let resp = self.client.chat(&req).await?;
         let text = resp
             .choices
             .first()
-            .and_then(|c| c.message.get("content"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+            .map(|c| c.content_text())
+            .unwrap_or_default();
 
         self.history.push(Message {
             id: Uuid::new_v4(),
@@ -83,12 +123,58 @@ impl Agent {
         Ok(text)
     }
 
-    /// Execute an iterative tool-calling loop up to `config.max_turns`.
-    pub async fn run_tool_call(&mut self, call_id: &str, name: &str, args: serde_json::Value) -> Result<String> {
+    /// Ejecuta el bucle agéntico completo con tool calling hasta `config.max_turns`.
+    pub async fn run_turn(&mut self) -> Result<String> {
+        let max_turns = self.config.max_turns.max(1);
+        for _ in 0..max_turns {
+            let req = ChatRequest {
+                model: self.config.model.clone(),
+                messages: self.history.clone(),
+                stream: false,
+                tools: self.tool_definitions(),
+            };
+            let resp = self.client.chat(&req).await?;
+            let choice = resp
+                .choices
+                .first()
+                .ok_or_else(|| DshError::LlmError("La respuesta del modelo no contiene choices".to_string()))?;
+            let text = choice.content_text();
+            let calls: Vec<ToolCall> = choice.tool_calls();
+
+            self.history.push(Message {
+                id: Uuid::new_v4(),
+                role: Role::Assistant,
+                content: text.clone(),
+                reasoning_content: None,
+                tool_calls: if calls.is_empty() { None } else { Some(calls.clone()) },
+                tool_call_id: None,
+            });
+
+            if calls.is_empty() {
+                return Ok(text);
+            }
+
+            for call in calls {
+                let args: Value = call.arguments.clone();
+                let tool_output = match self.run_tool_call(&call.id, &call.name, args).await {
+                    Ok(out) => out,
+                    Err(e) => format!("Error ejecutando {}: {e}", call.name),
+                };
+                // `run_tool_call` ya añade el mensaje `Role::Tool` al historial.
+                let _ = tool_output;
+            }
+        }
+        Err(DshError::LlmError(format!(
+            "Se alcanzó el límite máximo de turnos ({max_turns}) sin respuesta final"
+        )))
+    }
+
+    /// Ejecuta una llamada a herramienta registrada y guarda su resultado en el historial.
+    pub async fn run_tool_call(&mut self, call_id: &str, name: &str, args: Value) -> Result<String> {
         let tool = self
             .tools
             .get(name)
-            .ok_or_else(|| dsh_core::DshError::ToolError(format!("Unknown tool: {name}")))?
+            .ok_or_else(|| DshError::ToolError(format!("Unknown tool: {name}")))?
             .clone();
 
         let output = tool.execute(args).await?;
@@ -119,7 +205,7 @@ impl SubagentRunner {
     pub async fn run_task(&self, prompt: &str, config: AgentConfig) -> Result<String> {
         let mut agent = Agent::new(self.client.clone(), config);
         agent.push_user_message(prompt);
-        agent.step().await
+        agent.run_turn().await
     }
 }
 

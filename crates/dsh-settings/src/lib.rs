@@ -1,48 +1,29 @@
-use dsh_core::{Preset, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AppSettings {
-    pub model: String,
-    pub preset: Preset,
-    pub proot_enabled: bool,
+#[serde(default)]
+pub struct GlobalSettings {
+    pub default_model: String,
+    pub base_url: String,
+    pub max_turns: usize,
 }
 
-impl Default for AppSettings {
+impl Default for GlobalSettings {
     fn default() -> Self {
         Self {
-            model: "deepseek-chat".to_string(),
-            preset: Preset::Standard,
-            proot_enabled: true,
+            default_model: "deepseek-chat".to_string(),
+            base_url: "https://api.deepseek.com/v1".to_string(),
+            max_turns: 12,
         }
     }
 }
 
-impl AppSettings {
-    pub fn load_or_default(path: impl AsRef<Path>) -> Self {
+impl GlobalSettings {
+    pub fn load(path: &Path) -> Self {
         std::fs::read_to_string(path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
-    }
-
-    pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
-        let raw = serde_json::to_string_pretty(self)
-            .map_err(|e| dsh_core::DshError::Io(std::io::Error::other(e)))?;
-        std::fs::write(path, raw)?;
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_default_settings() {
-        let s = AppSettings::default();
-        assert_eq!(s.model, "deepseek-chat");
-        assert!(s.proot_enabled);
     }
 }

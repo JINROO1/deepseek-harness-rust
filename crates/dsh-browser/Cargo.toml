@@ -6,4 +6,5 @@ edition.workspace = true
 [dependencies]
 dsh-core = { path = "../dsh-core" }
 reqwest.workspace = true
+serde.workspace = true
 tokio.workspace = true

@@ -4,9 +4,10 @@
   "version": "0.1.0",
   "identifier": "com.dsh.mobile",
   "build": {
-    "frontendDist": "../"
+    "frontendDist": "../dist"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "title": "DeepSeek Harness",

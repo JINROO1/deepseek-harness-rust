@@ -38,4 +38,212 @@ jobs:
           export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android35-clang"
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-          cargo check --target aarch64-linux-android -p dsh-core -p dsh-plugin-host -p dsh-mcp
+          cargo check --target aarch64-linux-android -p dsh-core -p dsh-agent -p dsh-plugin-host -p dsh-proot -p dsh-mcp
+
+  build-apk:
+    name: Build Android APK (Tauri v2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      # Permite publicar un check-run con el log del build (diagnóstico legible vía API).
+      checks: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust & aarch64-linux-android
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+          key: android-apk
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+
+      - name: Setup Android NDK r27c
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1.6.0
+        with:
+          ndk-version: r27c
+
+      - name: Install Tauri CLI
+        working-directory: apps/mobile
+        run: npm ci
+
+      - name: Prepare PRoot binaries, rootfs and plugins
+        env:
+          NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          export NDK_HOME="${NDK_HOME:-${ANDROID_NDK_HOME:-}}"
+          bash scripts/build-proot-android.sh 2>&1 | tee /tmp/tauri-build.log
+          mkdir -p apps/mobile/src-tauri/assets/plugins \
+            apps/mobile/src-tauri/gen/android/app/src/main/assets/plugins
+          curl -fsSL https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz \
+            -o apps/mobile/src-tauri/assets/rootfs.tar.gz
+          cp apps/mobile/src-tauri/assets/rootfs.tar.gz \
+            apps/mobile/src-tauri/gen/android/app/src/main/assets/rootfs.tar.gz
+          cp -r plugins/* apps/mobile/src-tauri/assets/plugins/
+          cp -r plugins/* apps/mobile/src-tauri/gen/android/app/src/main/assets/plugins/
+          ls -lh apps/mobile/src-tauri/assets/rootfs.tar.gz \
+            apps/mobile/src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/
+
+      # Maven Central (repo.maven.apache.org) devuelve 429 Too Many Requests con
+      # frecuencia desde los runners compartidos, y el Plugin Portal redirige allí
+      # para los artefactos de Kotlin. Se anteponen espejos de Maven Central.
+      - name: Configure Gradle Maven Central mirrors
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp scripts/gradle-central-mirrors.init.gradle.kts "$HOME/.gradle/init.d/central-mirrors.gradle.kts"
+          ls -la "$HOME/.gradle/init.d"
+
+      - name: Build APK
+        working-directory: apps/mobile
+        env:
+          NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          export NDK_HOME="${NDK_HOME:-${ANDROID_NDK_HOME:-}}"
+
+          # El CLI de Tauri sólo reenvía PATH (no CC_*) al proceso de Cargo, y cc-rs
+          # autodetecta el compilador de Android buscando `aarch64-linux-android*-clang`
+          # en el PATH (necesario para ring/rustls).
+          export PATH="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+
+          # Android 15/16 (16 KB page size): añade el link-arg a los que genera el CLI de Tauri.
+          # CARGO_ENCODED_RUSTFLAGS tiene prioridad sobre CARGO_TARGET_*_RUSTFLAGS en Cargo,
+          # por lo que se incluyen también los link-args por defecto de cargo-mobile2.
+          export CARGO_ENCODED_RUSTFLAGS="-Clink-arg=-landroid"$'\x1f'"-Clink-arg=-llog"$'\x1f'"-Clink-arg=-lOpenSLES"$'\x1f'"-C"$'\x1f'"link-arg=-Wl,-z,max-page-size=16384"
+
+          npx tauri android init --ci --skip-targets-install 2>&1 | tee /tmp/tauri-init.log
+
+          # Reintentos: el fallo más habitual es un 429 transitorio de Maven Central
+          # al resolver el classpath de Gradle. La compilación de Rust queda en caché.
+          : > /tmp/tauri-build.log
+          attempt=1
+          max_attempts=3
+          while true; do
+            echo "::group::tauri android build (intento $attempt/$max_attempts)"
+            if npx tauri android build --target aarch64 --debug --apk --ci 2>&1 | tee -a /tmp/tauri-build.log; then
+              echo "::endgroup::"
+              break
+            fi
+            echo "::endgroup::"
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "::error::tauri android build falló tras $max_attempts intentos"
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            sleep 45
+          done
+
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | sort | sed -n '1p')"
+          out="../../artifacts/deepseek-harness-v${version}-arm64-debug.apk"
+          mkdir -p ../../artifacts
+          cp "$apk" "$out"
+          (cd ../../artifacts && sha256sum "$(basename "$out")" > "$(basename "$out").sha256")
+          ls -la ../../artifacts
+
+      - name: Verify 16 KB page size (ELF + APK alignment)
+        env:
+          NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -uo pipefail
+          {
+            apk="$(ls artifacts/*.apk | sed -n '1p')"
+            if [ -z "$apk" ]; then
+              echo "::error::No APK found in artifacts/"
+              exit 1
+            fi
+            readelf="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+            rm -rf /tmp/apkcheck && mkdir -p /tmp/apkcheck
+            echo "=== APK assets ==="
+            unzip -l "$apk" 'assets/*' || true
+            unzip -q -o "$apk" 'lib/*' -d /tmp/apkcheck
+            status=0
+            for so in $(find /tmp/apkcheck/lib -name '*.so' | sort); do
+              aligns="$("$readelf" -lW "$so" | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')"
+              echo "$(basename "$so"): LOAD align = $aligns"
+              for a in $aligns; do
+                if [ "$((a))" -lt 16384 ]; then
+                  echo "::error::$(basename "$so") has a LOAD segment aligned to $a (< 16384)"
+                  status=1
+                fi
+              done
+            done
+            zipalign="$(ls "$ANDROID_HOME"/build-tools/*/zipalign 2>/dev/null | sort -V | tail -n 1 || true)"
+            zipalign_help="$([ -n "$zipalign" ] && "$zipalign" -h 2>&1 || true)"
+            if [ -n "$zipalign" ] && grep -q -- '-P' <<< "$zipalign_help"; then
+              if "$zipalign" -c -P 16 4 "$apk"; then
+                echo "zipalign: OK (16 KB page alignment)"
+              else
+                echo "::error::APK zip alignment check failed (-P 16)"
+                status=1
+              fi
+            else
+              echo "::warning::zipalign with -P support not found; skipping APK zip alignment check"
+            fi
+            exit $status
+          } 2>&1 | tee /tmp/verify-16kb.log
+
+      - name: Upload APK
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: deepseek-harness-android-apk
+          path: artifacts/*
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Diagnostics
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -uo pipefail
+          # Sin códigos de color ANSI para que los grep sean legibles.
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/tauri-build.log > /tmp/tauri-build.clean.log 2>/dev/null || true
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/tauri-init.log > /tmp/tauri-init.clean.log 2>/dev/null || true
+          {
+            echo "### job status: ${{ job.status }}"
+            echo "### tauri: $(cd apps/mobile && npx tauri --version 2>&1 || true)"
+            echo "### NDK_HOME=${NDK_HOME:-<unset>} ANDROID_HOME=${ANDROID_HOME:-<unset>}"
+            echo "### artifacts"
+            ls -la artifacts 2>/dev/null || echo "(none)"
+            echo "### 16 KB verification"
+            tail -n 40 /tmp/verify-16kb.log 2>/dev/null || echo "(not run)"
+            echo "### build log: crates compiled"
+            grep -a -E "Compiling|Finished" /tmp/tauri-build.clean.log 2>/dev/null | tail -n 60 || echo "(not run)"
+            echo "### build log: error lines"
+            grep -a -n -E "^error|error\[|panicked|FAILED|Execution failed|Caused by|unknown codegen" /tmp/tauri-build.clean.log 2>/dev/null | head -n 60 || echo "(none)"
+            echo "### build log: tail"
+            tail -n 160 /tmp/tauri-build.clean.log 2>/dev/null || echo "(not run)"
+            echo "### tauri android init (tail)"
+            tail -n 60 /tmp/tauri-init.clean.log 2>/dev/null || echo "(not run)"
+            echo "### tauri android build (tail)"
+            tail -c 45000 /tmp/tauri-build.clean.log 2>/dev/null || echo "(not run)"
+          } > /tmp/diag.txt
+          # La API limita output.text a 65 535 caracteres.
+          head -c 60000 /tmp/diag.txt > /tmp/diag-trim.txt
+          jq -n --rawfile text /tmp/diag-trim.txt --arg sha "${{ github.sha }}" \
+            '{name: "apk-diagnostics", head_sha: $sha, status: "completed", conclusion: "neutral",
+              output: {title: "APK build diagnostics",
+                       summary: "Resumen del job de compilación del APK (Tauri v2)",
+                       text: $text}}' > /tmp/diag.json
+          gh api "repos/${{ github.repository }}/check-runs" --method POST --input /tmp/diag.json > /dev/null
