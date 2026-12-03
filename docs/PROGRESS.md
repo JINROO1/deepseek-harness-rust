@@ -1,7 +1,7 @@
 # Memoria de Progreso — DeepSeek Harness Rust + Android
 
-**Última actualización**: 2026-12-01
-**Estado actual**: Fase 1 iniciada y compilando (`cargo test` OK).
+**Última actualización**: 2026-12-03
+**Estado actual**: Fases 1–4 implementadas; APK Android 15/16 (16 KB) compilando en verde en CI.
 
 ## Decisiones Confirmadas
 1. **UI Móvil**: Tauri v2 Mobile (Rust + Web UI responsiva).
@@ -15,6 +15,31 @@
 - CLI interactivo (`dsh-cli`) conectado a `Agent`, `PluginHost` y `SessionStore`.
 - Scripts de continuidad y build: `scripts/bootstrap.sh`, `scripts/build-android.sh` (16 KB page size) y `scripts/prepare-rootfs.sh`.
 
+
+## Estado por Fases (Plan Maestro)
+
+| Fase | Alcance | Estado |
+| --- | --- | --- |
+| 1 | Paridad de motor y herramientas (subagent, todo, schedule, session, lsp, browser, mcp, interaction) | ✅ Implementado (`dsh-subagent`, `dsh-todo`, `dsh-schedule`, `dsh-storage::search/list_sessions`, `dsh-mcp::mcp_request`) |
+| 2 | Streaming token a token + confirmación interactiva | ✅ `dsh-llm::chat_stream_turn`, `Agent::run_turn_streaming`, comando `agent_chat_stream`, evento `agent-delta`, `ask_user` → `agent-ask` |
+| 3 | Ecosistema: sesiones, adjuntos, skills, trayectoria | ✅ `agent_chat_attachments`, `save_session`/`load_session`, `list_sessions`/`search_sessions`, gestor de Skills (`save_skill`), traza (`list_trace`, `TracedTool`) |
+| 4 | Validación en dispositivo | ⏳ Pendiente de prueba manual en Android 15/16 ARM64 |
+
+### Herramientas del agente en la app (21)
+`proot_shell`, `rootfs_read_file`, `rootfs_write_file`, `rootfs_edit_file`, `rootfs_search`, `rootfs_glob`,
+`http_fetch`, `browser_fetch`, `plan_manage`, `skill_list`, `job_list`, `deliverable_save`, `telemetry_snapshot`,
+`todo_manage`, `schedule_task`, `subagent_spawn`, `session_search`, `lsp_symbols`, `mcp_call`, `ask_user`, `trace_list`.
+
+Todas se registran a través de `reg()` → `TracedTool`, que añade cada ejecución a la traza visible en la pestaña **Tareas**.
+
+### Comandos Tauri expuestos
+`env_status`, `env_setup`, `proot_exec`, `list_plugins`, `plugin_ui`, `rootfs_list`, `rootfs_read`, `rootfs_write`,
+`get_settings`, `save_settings`, `agent_chat`, `agent_chat_stream`, `agent_chat_attachments`, `agent_reset`,
+`get_telemetry`, `list_jobs`, `list_skills`, `save_skill`, `list_todos`, `todo_add`, `todo_set_status`,
+`list_schedules`, `schedule_add`, `schedule_control`, `list_sessions`, `save_session`, `load_session`,
+`search_sessions`, `list_trace`, `answer_interaction`, `export_chat_markdown`, `pty_open`, `pty_write`,
+`pty_resize`, `pty_close`.
+
 ## Notas de Build Android (APK)
 - El APK se genera con `tauri android init` + `tauri android build --target aarch64 --debug --apk` (job `build-apk` de `.github/workflows/android.yml`, artefacto `deepseek-harness-android-apk`).
 - `portable-pty` no compila para Android (`serial` → `termios 0.2` sin soporte Android), por lo que en `dsh-proot` la dependencia y `spawn_pty` quedan restringidas a `cfg(not(target_os = "android"))`. El backend de PTY para Android está pendiente.
@@ -24,4 +49,4 @@
 - Maven Central devuelve `429` con frecuencia desde los runners de GitHub Actions: el job instala `scripts/gradle-central-mirrors.init.gradle.kts` en `~/.gradle/init.d` y reintenta el build.
 
 ## Próximo Paso Inmediato
-- Completar **Fase 1**: Añadir `dsh-session` / `dsh-agent` (bucle principal del agente con `reasoning_content`, tool calls y presets) + `dsh-storage` (SQLite).
+- **Fase 4**: instalar el APK del artefacto `deepseek-harness-android-apk` en un dispositivo Android 15/16 ARM64 y validar extracción del rootfs, PRoot/PTY, streaming del agente y herramientas.
