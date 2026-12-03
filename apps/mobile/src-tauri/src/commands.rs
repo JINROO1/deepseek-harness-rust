@@ -1508,7 +1508,41 @@ impl Tool for TraceTool {
 }
 
 
-/// Crea (o recrea) el agente si cambió el proveedor, el modelo o el preset.
+
+/// Adjunto del usuario (imagen en base64 lista para el bloque multimodal).
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Attachment {
+    /// Tipo MIME, p. ej. `image/png`.
+    pub mime: String,
+    /// Contenido en base64 (sin cabecera `data:`).
+    pub data_b64: String,
+}
+
+/// Convierte el historial a mensajes OpenAI sustituyendo el último mensaje de
+/// usuario por un bloque multimodal cuando hay adjuntos.
+fn build_messages_with_attachments(agent: &Agent, attachments: &[Attachment]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let history = agent.history();
+    let total = history.len();
+    for (idx, msg) in history.iter().enumerate() {
+        let is_last_user = idx + 1 == total && msg.role == dsh_core::Role::User;
+        if is_last_user && !attachments.is_empty() {
+            let mut parts = vec![json!({ "type": "text", "text": msg.content })];
+            for att in attachments {
+                parts.push(json!({
+                    "type": "image_url",
+                    "image_url": { "url": format!("data:{};base64,{}", att.mime, att.data_b64) }
+                }));
+            }
+            out.push(json!({ "role": "user", "content": parts }));
+        } else {
+            out.push(serde_json::to_value(msg).unwrap_or(json!({})));
+        }
+    }
+    out
+}
+
+/// Inicializa el agente si cambió el proveedor, el modelo o el preset.
 async fn ensure_agent(
     app: &AppHandle,
     state: &AppState,
@@ -1720,6 +1754,167 @@ pub async fn agent_reset(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+
+/// Añade una tarea pendiente desde la UI.
+#[tauri::command]
+pub async fn todo_add(
+    state: State<'_, AppState>,
+    title: String,
+) -> Result<Vec<dsh_todo::TodoItem>, String> {
+    if !title.trim().is_empty() {
+        state.todos.add(title.trim()).await;
+    }
+    Ok(state.todos.list().await)
+}
+
+/// Cambia el estado de una tarea desde la UI.
+#[tauri::command]
+pub async fn todo_set_status(
+    state: State<'_, AppState>,
+    id: String,
+    status: String,
+) -> Result<Vec<dsh_todo::TodoItem>, String> {
+    let status = dsh_todo::TodoStatus::parse(&status)
+        .ok_or_else(|| format!("Estado no válido: {status}"))?;
+    if !state.todos.set_status(&id, status).await {
+        return Err(format!("Tarea no encontrada: {id}"));
+    }
+    Ok(state.todos.list().await)
+}
+
+/// Añade una tarea programada desde la UI.
+#[tauri::command]
+pub async fn schedule_add(
+    state: State<'_, AppState>,
+    name: String,
+    cron: String,
+    command: String,
+) -> Result<Vec<dsh_schedule::ScheduledTask>, String> {
+    state.schedules.add(name, cron, command).await;
+    Ok(state.schedules.list().await)
+}
+
+/// Habilita, deshabilita o elimina una tarea programada desde la UI.
+#[tauri::command]
+pub async fn schedule_control(
+    state: State<'_, AppState>,
+    id: String,
+    action: String,
+) -> Result<Vec<dsh_schedule::ScheduledTask>, String> {
+    match action.as_str() {
+        "enable" => {
+            state.schedules.set_enabled(&id, true).await;
+        }
+        "disable" => {
+            state.schedules.set_enabled(&id, false).await;
+        }
+        "remove" => {
+            state.schedules.remove(&id).await;
+        }
+        other => return Err(format!("Acción no válida: {other}")),
+    }
+    Ok(state.schedules.list().await)
+}
+
+
+/// Envía un mensaje con adjuntos (imágenes) al agente.
+#[tauri::command]
+pub async fn agent_chat_attachments(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message: String,
+    attachments: Vec<Attachment>,
+) -> Result<String, String> {
+    let settings = state.settings.lock().await.clone();
+    let provider = settings.active_provider();
+    if provider.api_key.trim().is_empty() && !provider.base_url.contains("127.0.0.1") {
+        return Err(format!(
+            "Configura la API key de {} en la pestaña Ajustes.",
+            provider.name
+        ));
+    }
+    ensure_agent(&app, &state, &settings, &provider).await?;
+
+    let mut guard = state.agent.lock().await;
+    let entry = guard
+        .as_mut()
+        .ok_or_else(|| "Agente no inicializado".to_string())?;
+    entry.agent.push_user_message(message);
+
+    if attachments.is_empty() {
+        return entry.agent.run_turn().await.map_err(|e| e.to_string());
+    }
+
+    let messages = build_messages_with_attachments(&entry.agent, &attachments);
+    let request = json!({
+        "model": entry.agent.config().model,
+        "messages": messages,
+        "stream": false,
+        "tools": entry.agent.tool_definitions()
+    });
+    let reply = dsh_llm::chat_raw(entry.agent.client(), &request)
+        .await
+        .map_err(|e| e.to_string())?;
+    entry.agent.push_assistant_message(reply.clone());
+    let _ = app.emit(
+        "agent-tool",
+        json!({ "tool": "attachment", "status": "done", "detail": format!("{} adjunto(s)", attachments.len()) }),
+    );
+    Ok(reply)
+}
+
+/// Guarda el historial del agente en SQLite bajo `session_id`.
+#[tauri::command]
+pub async fn save_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<usize, String> {
+    let agent_guard = state.agent.lock().await;
+    let entry = agent_guard
+        .as_ref()
+        .ok_or_else(|| "Agente no inicializado".to_string())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let msgs = entry.agent.history().to_vec();
+    drop(agent_guard);
+    let total = msgs.len();
+    let guard = state.storage.lock().map_err(|e| e.to_string())?;
+    let store = guard
+        .as_ref()
+        .ok_or_else(|| "Sesiones no disponibles".to_string())?;
+    for (idx, msg) in msgs.iter().enumerate() {
+        store
+            .save_message(&session_id, msg, now + idx as i64)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(total)
+}
+
+/// Carga una sesión guardada en el historial del agente.
+#[tauri::command]
+pub async fn load_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<usize, String> {
+    let messages = {
+        let guard = state.storage.lock().map_err(|e| e.to_string())?;
+        let store = guard
+            .as_ref()
+            .ok_or_else(|| "Sesiones no disponibles".to_string())?;
+        store.load_session(&session_id).map_err(|e| e.to_string())?
+    };
+    let mut agent_guard = state.agent.lock().await;
+    let entry = agent_guard
+        .as_mut()
+        .ok_or_else(|| "Agente no inicializado".to_string())?;
+    entry.agent.clear_history();
+    for msg in &messages {
+        entry.agent.push_message(msg.clone());
+    }
+    Ok(messages.len())
+}
 /// Lista las sesiones guardadas en SQLite (`session-query`).
 #[tauri::command]
 pub async fn list_sessions(

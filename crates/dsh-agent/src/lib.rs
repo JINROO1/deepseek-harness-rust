@@ -65,6 +65,23 @@ impl Agent {
         });
     }
 
+    /// Añade la respuesta del asistente al historial (usado por rutas con cuerpo JSON propio).
+    pub fn push_assistant_message(&mut self, content: impl Into<String>) {
+        self.history.push(Message {
+            id: Uuid::new_v4(),
+            role: Role::Assistant,
+            content: content.into(),
+            reasoning_content: None,
+            tool_calls: None,
+            tool_call_id: None,
+        });
+    }
+
+    /// Inserta un mensaje completo ya construido al final del historial.
+    pub fn push_message(&mut self, message: Message) {
+        self.history.push(message);
+    }
+
     /// Inserta un mensaje de sistema (instrucciones iniciales) al principio del historial.
     pub fn push_system_message(&mut self, content: impl Into<String>) {
         self.history.insert(

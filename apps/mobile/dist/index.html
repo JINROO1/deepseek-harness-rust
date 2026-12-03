@@ -175,8 +175,13 @@
       <form class="composer" onsubmit="sendChat(event)">
         <input id="chat-input" type="text" placeholder="Escribe un mensaje…" autocomplete="off" />
         <button id="chat-send" type="submit">Enviar</button>
+        <label class="secondary attach-btn" title="Adjuntar imagen">
+          📎<input id="chat-attach" type="file" accept="image/*" multiple style="display:none" onchange="onAttach(this)" />
+        </label>
+        <button type="button" class="secondary" onclick="saveSession()" title="Guardar sesión">💾</button>
         <button type="button" class="secondary" onclick="resetChat()" title="Nueva conversación">Limpiar</button>
       </form>
+      <div id="attach-preview" class="hint" style="padding:0 12px;"></div>
     </section>
 
     <section id="tab-terminal" class="tab">
@@ -221,6 +226,34 @@
     <section id="tab-plugins" class="tab">
       <div id="plugins-list"></div>
       <iframe id="plugin-frame" sandbox="allow-scripts" title="Plugin UI"></iframe>
+    </section>
+
+    <section id="tab-tasks" class="tab">
+      <div class="files-bar">
+        <button class="secondary" onclick="loadTasks()">↻ Actualizar</button>
+        <input id="todo-new" type="text" placeholder="Nueva tarea…" style="flex:1" />
+        <button onclick="addTodo()">+ Tarea</button>
+      </div>
+      <div class="plugin-card" style="flex-direction:column;align-items:flex-start;gap:6px;">
+        <h3>Tareas pendientes</h3>
+        <div id="todos-list" class="hint">Sin tareas.</div>
+      </div>
+      <div class="plugin-card" style="flex-direction:column;align-items:flex-start;gap:6px;">
+        <h3>Tareas programadas</h3>
+        <div id="schedules-list" class="hint">Sin tareas programadas.</div>
+      </div>
+      <div class="plugin-card" style="flex-direction:column;align-items:flex-start;gap:6px;">
+        <h3>Trayectoria (últimas llamadas)</h3>
+        <div id="trace-list" class="hint">Sin ejecuciones todavía.</div>
+      </div>
+      <div class="plugin-card" style="flex-direction:column;align-items:flex-start;gap:6px;">
+        <h3>Sesiones guardadas</h3>
+        <div style="display:flex;gap:8px;width:100%;">
+          <input id="session-query" type="text" placeholder="Buscar en conversaciones…" style="flex:1" />
+          <button class="secondary" onclick="searchSessions()">Buscar</button>
+        </div>
+        <div id="sessions-list" class="hint">Sin sesiones.</div>
+      </div>
     </section>
 
     <section id="tab-settings" class="tab">
@@ -286,6 +319,7 @@
     <button onclick="switchTab('tab-terminal', this)">Terminal</button>
     <button onclick="switchTab('tab-files', this)">Archivos</button>
     <button onclick="switchTab('tab-plugins', this)">Plugins</button>
+    <button onclick="switchTab('tab-tasks', this)">Tareas</button>
     <button onclick="switchTab('tab-settings', this)">Ajustes</button>
   </nav>
 
@@ -334,6 +368,7 @@
       btn.classList.add('active');
       if (id === 'tab-files') loadDir(currentDir);
       if (id === 'tab-plugins') loadPlugins();
+      if (id === 'tab-tasks') loadTasks();
       if (id === 'tab-settings') loadSettings();
     }
 
@@ -473,12 +508,19 @@
       activePendingMsg = pending;
       btn.disabled = true;
       streamedText = '';
+      const attachments = pendingAttachments.slice();
+      pendingAttachments = [];
+      document.getElementById('attach-preview').textContent = '';
       try {
         let reply;
-        try {
-          reply = await invoke('agent_chat_stream', { message: text });
-        } catch (streamErr) {
-          reply = await invoke('agent_chat', { message: text });
+        if (attachments.length) {
+          reply = await invoke('agent_chat_attachments', { message: text, attachments });
+        } else {
+          try {
+            reply = await invoke('agent_chat_stream', { message: text });
+          } catch (streamErr) {
+            reply = await invoke('agent_chat', { message: text });
+          }
         }
         pending.textContent = reply || '(respuesta vacía)';
         saveChatHistory();
@@ -489,6 +531,113 @@
         streamedText = '';
         btn.disabled = false;
       }
+    }
+
+
+    async function loadTasks() {
+      try {
+        const todos = await invoke('list_todos');
+        document.getElementById('todos-list').innerHTML = todos.length
+          ? todos.map(t => `<div style="display:flex;gap:6px;align-items:center;">
+              <span style="flex:1">${escapeHtml(t.title)} <span class="hint">[${t.status}]</span></span>
+              ${t.status === 'done' ? '' : `<button class="secondary" onclick="completeTodo('${t.id}')">✓</button>`}
+            </div>`).join('')
+          : 'Sin tareas.';
+      } catch (e) { document.getElementById('todos-list').textContent = 'Error: ' + e; }
+      try {
+        const schedules = await invoke('list_schedules');
+        document.getElementById('schedules-list').innerHTML = schedules.length
+          ? schedules.map(t => `<div>${escapeHtml(t.name)} — <code>${escapeHtml(t.cron_or_interval)}</code> · ${escapeHtml(t.command)} ${t.enabled ? '' : '(pausada)'}</div>`).join('')
+          : 'Sin tareas programadas.';
+      } catch (e) { document.getElementById('schedules-list').textContent = 'Error: ' + e; }
+      try {
+        const trace = await invoke('list_trace', { limit: 25 });
+        document.getElementById('trace-list').innerHTML = trace.length
+          ? trace.map(e => `<div>${e.ok ? '✓' : '✕'} <b>${escapeHtml(String(e.tool))}</b> · ${e.duration_ms} ms${e.error ? ' · ' + escapeHtml(String(e.error)) : ''}</div>`).join('')
+          : 'Sin ejecuciones todavía.';
+      } catch (e) { document.getElementById('trace-list').textContent = 'Error: ' + e; }
+      await listSessions();
+    }
+
+    async function addTodo() {
+      const input = document.getElementById('todo-new');
+      const title = input.value.trim();
+      if (!title) return;
+      try {
+        await invoke('todo_add', { title });
+        input.value = '';
+      } catch (e) { appendMsg('system', 'Error añadiendo tarea: ' + e); }
+      await loadTasks();
+    }
+
+    async function completeTodo(id) {
+      try { await invoke('todo_set_status', { id, status: 'done' }); } catch (e) { console.warn(e); }
+      await loadTasks();
+    }
+
+    async function listSessions() {
+      try {
+        const sessions = await invoke('list_sessions');
+        document.getElementById('sessions-list').innerHTML = sessions.length
+          ? sessions.map(s => `<div>${escapeHtml(s.session_id)} · ${s.messages} mensajes</div>`).join('')
+          : 'Sin sesiones guardadas.';
+      } catch (e) { document.getElementById('sessions-list').textContent = 'Error: ' + e; }
+    }
+
+    async function searchSessions() {
+      const q = document.getElementById('session-query').value.trim();
+      if (!q) return listSessions();
+      try {
+        const hits = await invoke('search_sessions', { query: q, limit: 20 });
+        document.getElementById('sessions-list').innerHTML = hits.length
+          ? hits.map(h => `<div><b>${escapeHtml(h.role)}</b>: ${escapeHtml(h.snippet)}</div>`).join('')
+          : 'Sin coincidencias.';
+      } catch (e) { document.getElementById('sessions-list').textContent = 'Error: ' + e; }
+    }
+
+
+    let pendingAttachments = [];
+
+    function onAttach(input) {
+      const files = [...(input.files || [])];
+      pendingAttachments = [];
+      const preview = document.getElementById('attach-preview');
+      preview.textContent = '';
+      files.forEach(file => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          const b64 = result.includes(',') ? result.split(',')[1] : result;
+          pendingAttachments.push({ mime: file.type || 'image/png', data_b64: b64 });
+          preview.textContent = `Adjuntos: ${pendingAttachments.length} (${files.map(f => f.name).join(', ')})`;
+        };
+        reader.readAsDataURL(file);
+      });
+      input.value = '';
+    }
+
+    async function saveSession() {
+      const id = (localStorage.getItem('dsh_session_id') ||= `session-${Date.now()}`);
+      try {
+        const count = await invoke('save_session', { sessionId: id });
+        const out = document.getElementById('attach-preview');
+        out.textContent = `Sesión guardada: ${id} (${count} mensajes)`;
+      } catch (e) {
+        document.getElementById('attach-preview').textContent = 'No se pudo guardar: ' + e;
+      }
+    }
+
+    async function loadSession(id) {
+      try {
+        const count = await invoke('load_session', { sessionId: id });
+        appendMsg('system', `Sesión ${id} cargada (${count} mensajes en contexto).`);
+      } catch (e) {
+        appendMsg('system', 'No se pudo cargar la sesión: ' + e);
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
     async function resetChat() {

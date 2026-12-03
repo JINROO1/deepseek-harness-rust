@@ -137,6 +137,18 @@ impl DeltaAccumulator {
     }
 }
 
+
+/// Envía un cuerpo JSON arbitrario a `/chat/completions` y devuelve el texto del
+/// primer `choice`. Útil para bloques multimodales que `ChatRequest` no modela.
+pub async fn chat_raw(client: &DeepSeekClient, body: &serde_json::Value) -> Result<String> {
+    let resp = client.chat_raw_response(body).await?;
+    Ok(resp
+        .choices
+        .first()
+        .map(|c| c.content_text())
+        .unwrap_or_default())
+}
+
 impl DeepSeekClient {
     pub fn new(api_key: impl Into<String>) -> Self {
         Self {
@@ -149,6 +161,27 @@ impl DeepSeekClient {
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into();
         self
+    }
+
+    /// Envía un cuerpo JSON arbitrario y devuelve la respuesta tipada.
+    pub async fn chat_raw_response(&self, body: &serde_json::Value) -> Result<ChatResponse> {
+        let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(&self.api_key)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| DshError::LlmError(e.to_string()))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(DshError::LlmError(format!("HTTP {status}: {text}")));
+        }
+        resp.json::<ChatResponse>()
+            .await
+            .map_err(|e| DshError::LlmError(e.to_string()))
     }
 
     pub async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse> {
