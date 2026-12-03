@@ -20,6 +20,9 @@ dsh-telemetry = { path = "../../../crates/dsh-telemetry" }
 dsh-jobs = { path = "../../../crates/dsh-jobs" }
 dsh-skill = { path = "../../../crates/dsh-skill" }
 dsh-plan = { path = "../../../crates/dsh-plan" }
+dsh-todo = { path = "../../../crates/dsh-todo" }
+dsh-schedule = { path = "../../../crates/dsh-schedule" }
+dsh-subagent = { path = "../../../crates/dsh-subagent" }
 reqwest = { workspace = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

@@ -1,0 +1,12 @@
+[package]
+name = "dsh-subagent"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+dsh-core = { path = "../dsh-core" }
+dsh-llm = { path = "../dsh-llm" }
+dsh-agent = { path = "../dsh-agent" }
+serde = { workspace = true }
+tokio = { workspace = true }
+uuid = { workspace = true }

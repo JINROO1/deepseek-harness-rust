@@ -807,6 +807,144 @@ impl Tool for TelemetryTool {
     }
 }
 
+struct TodoTool {
+    todos: dsh_todo::TodoStore,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for TodoTool {
+    fn name(&self) -> &str {
+        "todo_manage"
+    }
+    fn description(&self) -> &str {
+        "Añade, completa o lista tareas pendientes del agente."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "enum": ["add", "done", "list"] },
+                "title": { "type": "string" },
+                "id": { "type": "string" }
+            },
+            "required": ["action"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let action = args["action"].as_str().unwrap_or("list");
+        let _ = self.app.emit("agent-tool", json!({ "tool": "todo_manage", "status": "running", "detail": action }));
+        match action {
+            "add" => {
+                let title = args["title"].as_str().unwrap_or("Tarea");
+                self.todos.add(title).await;
+            }
+            "done" => {
+                if let Some(id) = args["id"].as_str() {
+                    self.todos.set_status(id, dsh_todo::TodoStatus::Done).await;
+                }
+            }
+            _ => {}
+        }
+        let items = self.todos.list().await;
+        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "todo_manage", "status": "done", "detail": action }));
+        Ok(json!({ "todos": items }))
+    }
+}
+
+struct ScheduleTool {
+    schedules: dsh_schedule::ScheduleStore,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for ScheduleTool {
+    fn name(&self) -> &str {
+        "schedule_task"
+    }
+    fn description(&self) -> &str {
+        "Programa o lista tareas recurrentes."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "enum": ["add", "list"] },
+                "name": { "type": "string" },
+                "cron": { "type": "string" },
+                "command": { "type": "string" }
+            },
+            "required": ["action"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let action = args["action"].as_str().unwrap_or("list");
+        let _ = self.app.emit("agent-tool", json!({ "tool": "schedule_task", "status": "running", "detail": action }));
+        if action == "add" {
+            self.schedules
+                .add(
+                    args["name"].as_str().unwrap_or("Tarea"),
+                    args["cron"].as_str().unwrap_or("0 * * * *"),
+                    args["command"].as_str().unwrap_or("echo ok"),
+                )
+                .await;
+        }
+        let tasks = self.schedules.list().await;
+        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "schedule_task", "status": "done", "detail": action }));
+        Ok(json!({ "tasks": tasks }))
+    }
+}
+
+struct SubagentTool {
+    client: DeepSeekClient,
+    model: String,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for SubagentTool {
+    fn name(&self) -> &str {
+        "subagent_spawn"
+    }
+    fn description(&self) -> &str {
+        "Delega una subtarea a un subagente aislado y devuelve su resultado."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": { "task": { "type": "string" } },
+            "required": ["task"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let task = args["task"].as_str().ok_or_else(|| DshError::ToolError("Falta 'task'".into()))?;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "subagent_spawn", "status": "running", "detail": task }));
+        let cfg = AgentConfig {
+            model: self.model.clone(),
+            preset: Preset::Balanced,
+            max_turns: 4,
+        };
+        let res = dsh_subagent::run_subagent(
+            self.client.clone(),
+            cfg,
+            "Eres un subagente de DeepSeek Harness. Resuelve la subtarea de forma concisa.",
+            task,
+        )
+        .await?;
+        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "subagent_spawn", "status": "done", "detail": task }));
+        Ok(serde_json::to_value(res).unwrap_or_else(|_| json!({})))
+    }
+}
+
 /// Envía un mensaje al agente (proveedor activo) y devuelve la respuesta.
 #[tauri::command]
 pub async fn agent_chat(
@@ -922,6 +1060,20 @@ pub async fn list_jobs(state: State<'_, AppState>) -> Result<Vec<dsh_jobs::JobRe
 #[tauri::command]
 pub async fn list_skills(state: State<'_, AppState>) -> Result<Vec<dsh_skill::Skill>, String> {
     Ok(dsh_skill::load_skills(&state.skills_dir))
+}
+
+/// Lista las tareas pendientes (`dsh-todo`).
+#[tauri::command]
+pub async fn list_todos(state: State<'_, AppState>) -> Result<Vec<dsh_todo::TodoItem>, String> {
+    Ok(state.todos.list().await)
+}
+
+/// Lista las tareas programadas (`dsh-schedule`).
+#[tauri::command]
+pub async fn list_schedules(
+    state: State<'_, AppState>,
+) -> Result<Vec<dsh_schedule::ScheduledTask>, String> {
+    Ok(state.schedules.list().await)
 }
 
 /// Exporta el historial de chat en Markdown dentro de `deliverables/`.
