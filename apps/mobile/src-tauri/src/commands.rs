@@ -510,3 +510,11 @@ pub async fn agent_reset(state: State<'_, AppState>) -> Result<(), String> {
     *state.agent.lock().await = None;
     Ok(())
 }
+
+/// Devuelve las métricas de uso del agente y herramientas.
+#[tauri::command]
+pub async fn get_telemetry(
+    state: State<'_, AppState>,
+) -> Result<dsh_telemetry::TelemetrySnapshot, String> {
+    Ok(state.telemetry.snapshot().await)
+}
