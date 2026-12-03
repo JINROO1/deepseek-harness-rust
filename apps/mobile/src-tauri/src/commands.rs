@@ -1072,19 +1072,22 @@ impl Tool for SessionSearchTool {
             "agent-tool",
             json!({ "tool": "session_search", "status": "running", "detail": &query }),
         );
-        let guard = self
-            .storage
-            .lock()
-            .map_err(|_| DshError::ToolError("Almacén de sesiones bloqueado".into()))?;
-        let store = guard
-            .as_ref()
-            .ok_or_else(|| DshError::ToolError("Sesiones no disponibles".into()))?;
-        let (hits, sessions) = if query.trim().is_empty() {
-            (Vec::new(), store.list_sessions()?)
-        } else {
-            (store.search(&query, limit)?, Vec::new())
+        // El MutexGuard no es `Send`: se resuelve la consulta en un bloque propio
+        // para que no cruce ningún punto de suspensión.
+        let (hits, sessions) = {
+            let guard = self
+                .storage
+                .lock()
+                .map_err(|_| DshError::ToolError("Almacén de sesiones bloqueado".into()))?;
+            let store = guard
+                .as_ref()
+                .ok_or_else(|| DshError::ToolError("Sesiones no disponibles".into()))?;
+            if query.trim().is_empty() {
+                (Vec::new(), store.list_sessions()?)
+            } else {
+                (store.search(&query, limit)?, Vec::new())
+            }
         };
-        drop(guard);
         self.telemetry
             .record_tool_call("session_search", started.elapsed().as_millis() as u64, true)
             .await;
