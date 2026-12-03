@@ -1987,6 +1987,27 @@ pub async fn list_jobs(state: State<'_, AppState>) -> Result<Vec<dsh_jobs::JobRe
     Ok(state.jobs.list().await)
 }
 
+
+/// Guarda una skill (`<name>/SKILL.md`) en el directorio de skills de la app.
+#[tauri::command]
+pub async fn save_skill(
+    state: State<'_, AppState>,
+    name: String,
+    content: String,
+) -> Result<Vec<dsh_skill::Skill>, String> {
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    if safe.trim().is_empty() {
+        return Err("Nombre de skill no válido".into());
+    }
+    let dir = state.skills_dir.join(&safe);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("SKILL.md"), content).map_err(|e| e.to_string())?;
+    Ok(dsh_skill::load_skills(&state.skills_dir))
+}
+
 /// Lista las skills (`*/SKILL.md`) instaladas en la app.
 #[tauri::command]
 pub async fn list_skills(state: State<'_, AppState>) -> Result<Vec<dsh_skill::Skill>, String> {

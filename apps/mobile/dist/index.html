@@ -302,12 +302,26 @@
           <p id="jobs-skills-info">Cargando…</p>
         </div>
         <div class="plugin-card" style="flex-direction:column;align-items:flex-start;gap:8px;">
+          <h3>Gestor de Skills</h3>
+          <div id="skills-list" class="hint">Sin skills instaladas.</div>
+          <input id="skill-name" type="text" placeholder="nombre-skill" style="width:100%" />
+          <textarea id="skill-content" placeholder="# SKILL.md&#10;Instrucciones para el agente…" style="width:100%;height:90px;font-family:monospace;font-size:12px;background:#11151f;color:#e6e6e6;border:1px solid #2a2f3a;border-radius:8px;padding:8px;"></textarea>
+          <button type="button" class="secondary" onclick="saveSkill()">Instalar skill</button>
+        </div>
+        <div class="plugin-card" style="flex-direction:column;align-items:flex-start;gap:8px;">
           <h3>Paquetes Ubuntu (PRoot)</h3>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" class="secondary" onclick="quickApt('apt-get update && apt-get install -y curl git python3')">Instalar curl + git + python3</button>
             <button type="button" class="secondary" onclick="quickApt('uname -a && cat /etc/os-release')">Info sistema</button>
           </div>
           <p id="apt-status" class="hint"></p>
+        </div>
+        <div class="plugin-card" style="flex-direction:column;align-items:flex-start;gap:4px;">
+          <h3>Descargar APK</h3>
+          <p class="hint">Última compilación verificada (16 KB page size):<br />
+            <a id="apk-link" href="https://github.com/JINROO1/deepseek-harness-rust/actions/workflows/android.yml" target="_blank" rel="noopener">GitHub Actions · Android 15/16 Build</a><br />
+            Artefacto: <code>deepseek-harness-android-apk</code> (sección Artifacts del run).
+          </p>
         </div>
         <p id="env-details" class="hint"></p>
       </form>
@@ -636,6 +650,28 @@
       }
     }
 
+
+    async function loadSkills() {
+      try {
+        const skills = await invoke('list_skills');
+        document.getElementById('skills-list').innerHTML = skills.length
+          ? skills.map(s => `<div>• ${escapeHtml(s.name)} — ${escapeHtml((s.description || '').slice(0, 90))}</div>`).join('')
+          : 'Sin skills instaladas.';
+      } catch (e) { document.getElementById('skills-list').textContent = 'Error: ' + e; }
+    }
+
+    async function saveSkill() {
+      const name = document.getElementById('skill-name').value.trim();
+      const content = document.getElementById('skill-content').value;
+      if (!name || !content.trim()) return;
+      try {
+        await invoke('save_skill', { name, content });
+        document.getElementById('skill-name').value = '';
+        document.getElementById('skill-content').value = '';
+        await loadSkills();
+      } catch (e) { document.getElementById('skills-list').textContent = 'Error: ' + e; }
+    }
+
     function escapeHtml(str) {
       return String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
@@ -876,6 +912,7 @@
         const [jobs, skills] = await Promise.all([invoke('list_jobs'), invoke('list_skills')]);
         document.getElementById('jobs-skills-info').textContent =
           `Trabajos: ${jobs.length} · Skills instaladas: ${skills.length}`;
+        await loadSkills();
       } catch (_) {}
     }
 

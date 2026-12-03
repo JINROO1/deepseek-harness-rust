@@ -133,6 +133,7 @@ pub fn run() {
             commands::get_telemetry,
             commands::list_jobs,
             commands::list_skills,
+            commands::save_skill,
             commands::list_todos,
             commands::todo_add,
             commands::todo_set_status,
