@@ -127,6 +127,7 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::agent_chat,
+            commands::agent_chat_stream,
             commands::agent_reset,
             commands::get_telemetry,
             commands::list_jobs,

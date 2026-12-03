@@ -38,6 +38,14 @@ impl Agent {
         }
     }
 
+    pub fn client(&self) -> &DeepSeekClient {
+        &self.client
+    }
+
+    pub fn config(&self) -> &AgentConfig {
+        &self.config
+    }
+
     pub fn register_tool(&mut self, tool: Arc<dyn Tool>) {
         self.tools.insert(tool.name().to_string(), tool);
     }
@@ -77,7 +85,8 @@ impl Agent {
         self.history.clear();
     }
 
-    fn tool_definitions(&self) -> Option<Vec<ToolDefinition>> {
+    /// Definiciones de herramientas en formato OpenAI (`tools`).
+    pub fn tool_definitions(&self) -> Option<Vec<ToolDefinition>> {
         if self.tools.is_empty() {
             return None;
         }
@@ -190,6 +199,72 @@ impl Agent {
         });
 
         Ok(serialized)
+    }
+}
+
+
+impl Agent {
+    /// Igual que [`Agent::run_turn`] pero emitiendo cada fragmento de texto por `on_delta`.
+    ///
+    /// Si el proveedor no soporta streaming de forma correcta, el llamador puede caer
+    /// de vuelta a [`Agent::run_turn`].
+    pub async fn run_turn_streaming<F>(&mut self, mut on_delta: F) -> Result<String>
+    where
+        F: FnMut(&str) + Send,
+    {
+        let max_turns = self.config.max_turns.max(1);
+        let mut full_text = String::new();
+        for _ in 0..max_turns {
+            let req = ChatRequest {
+                model: self.config.model.clone(),
+                messages: self.history.clone(),
+                stream: true,
+                tools: self.tool_definitions(),
+            };
+            let turn = self
+                .client
+                .chat_stream_turn(&req, &mut on_delta)
+                .await?;
+            let text = turn.text;
+            let calls = turn.tool_calls;
+
+            if !text.is_empty() {
+                full_text.push_str(&text);
+            }
+
+            self.history.push(Message {
+                id: Uuid::new_v4(),
+                role: Role::Assistant,
+                content: text.clone(),
+                reasoning_content: None,
+                tool_calls: if calls.is_empty() {
+                    None
+                } else {
+                    Some(calls.clone())
+                },
+                tool_call_id: None,
+            });
+
+            if calls.is_empty() {
+                return Ok(text);
+            }
+
+            for call in calls {
+                if let Err(e) = self.run_tool_call(&call.id, &call.name, call.arguments).await {
+                    self.history.push(Message {
+                        id: Uuid::new_v4(),
+                        role: Role::Tool,
+                        content: format!("Error ejecutando {}: {e}", call.name),
+                        reasoning_content: None,
+                        tool_calls: None,
+                        tool_call_id: Some(call.id.clone()),
+                    });
+                }
+            }
+        }
+        Err(DshError::LlmError(format!(
+            "Se alcanzó el límite máximo de turnos ({max_turns}) sin respuesta final"
+        )))
     }
 }
 

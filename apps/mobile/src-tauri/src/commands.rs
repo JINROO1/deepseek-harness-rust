@@ -1507,6 +1507,141 @@ impl Tool for TraceTool {
     }
 }
 
+
+/// Crea (o recrea) el agente si cambió el proveedor, el modelo o el preset.
+async fn ensure_agent(
+    app: &AppHandle,
+    state: &AppState,
+    settings: &Settings,
+    provider: &crate::settings::ProviderConfig,
+) -> Result<(), String> {
+    let signature = format!(
+        "{}|{}|{}|{}|{}",
+        provider.id, provider.api_key, provider.base_url, provider.model, settings.preset
+    );
+    let mut guard = state.agent.lock().await;
+    if guard.as_ref().map(|entry| entry.signature.as_str()) == Some(signature.as_str()) {
+        return Ok(());
+    }
+    let client =
+        DeepSeekClient::new(provider.api_key.clone()).with_base_url(provider.base_url.clone());
+    let config = AgentConfig {
+        model: provider.model.clone(),
+        preset: parse_preset(&settings.preset),
+        max_turns: 12,
+    };
+    let mut agent = Agent::new(client, config);
+    agent.push_system_message(system_prompt(settings));
+    reg(&mut agent, &state.trace, Arc::new(ProotShellTool {
+        proot: state.proot.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(RootfsReadTool {
+        rootfs_dir: state.proot.rootfs_dir.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(RootfsWriteTool {
+        rootfs_dir: state.proot.rootfs_dir.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(RootfsEditTool {
+        rootfs_dir: state.proot.rootfs_dir.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(RootfsSearchTool {
+        rootfs_dir: state.proot.rootfs_dir.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(HttpFetchTool {
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(PlanTool {
+        plans: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(RootfsGlobTool {
+        rootfs_dir: state.proot.rootfs_dir.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(SkillListTool {
+        skills_dir: state.skills_dir.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(JobListTool {
+        jobs: state.jobs.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(DeliverableSaveTool {
+        deliverables_dir: state
+            .skills_dir
+            .parent()
+            .unwrap_or(&state.skills_dir)
+            .join("deliverables"),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(TelemetryTool {
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(TodoTool {
+        todos: state.todos.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(ScheduleTool {
+        schedules: state.schedules.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(SubagentTool {
+        client: DeepSeekClient::new(provider.api_key.clone())
+            .with_base_url(provider.base_url.clone()),
+        model: provider.model.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(SessionSearchTool {
+        storage: state.storage.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(LspSymbolsTool {
+        rootfs_dir: state.proot.rootfs_dir.clone(),
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(BrowserFetchTool {
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(McpCallTool {
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(AskUserTool {
+        app: app.clone(),
+        telemetry: state.telemetry.clone(),
+    }));
+    reg(&mut agent, &state.trace, Arc::new(TraceTool {
+        trace: state.trace.clone(),
+        app,
+        telemetry: state.telemetry.clone(),
+    }));
+    *guard = Some(crate::AgentState { agent, signature });
+    Ok(())
+}
+
 /// Envía un mensaje al agente (proveedor activo) y devuelve la respuesta.
 #[tauri::command]
 pub async fn agent_chat(
@@ -1522,136 +1657,60 @@ pub async fn agent_chat(
             provider.name
         ));
     }
-    let signature = format!(
-        "{}|{}|{}|{}|{}",
-        provider.id, provider.api_key, provider.base_url, provider.model, settings.preset
-    );
+    ensure_agent(&app, &state, &settings, &provider).await?;
 
     let mut guard = state.agent.lock().await;
-    if guard.as_ref().map(|entry| entry.signature.as_str()) != Some(signature.as_str()) {
-        let client =
-            DeepSeekClient::new(provider.api_key.clone()).with_base_url(provider.base_url.clone());
-        let config = AgentConfig {
-            model: provider.model.clone(),
-            preset: parse_preset(&settings.preset),
-            max_turns: 12,
-        };
-        let mut agent = Agent::new(client, config);
-        agent.push_system_message(system_prompt(&settings));
-        reg(&mut agent, &state.trace, Arc::new(ProotShellTool {
-            proot: state.proot.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(RootfsReadTool {
-            rootfs_dir: state.proot.rootfs_dir.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(RootfsWriteTool {
-            rootfs_dir: state.proot.rootfs_dir.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(RootfsEditTool {
-            rootfs_dir: state.proot.rootfs_dir.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(RootfsSearchTool {
-            rootfs_dir: state.proot.rootfs_dir.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(HttpFetchTool {
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(PlanTool {
-            plans: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(RootfsGlobTool {
-            rootfs_dir: state.proot.rootfs_dir.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(SkillListTool {
-            skills_dir: state.skills_dir.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(JobListTool {
-            jobs: state.jobs.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(DeliverableSaveTool {
-            deliverables_dir: state
-                .skills_dir
-                .parent()
-                .unwrap_or(&state.skills_dir)
-                .join("deliverables"),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(TelemetryTool {
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(TodoTool {
-            todos: state.todos.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(ScheduleTool {
-            schedules: state.schedules.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(SubagentTool {
-            client: DeepSeekClient::new(provider.api_key.clone())
-                .with_base_url(provider.base_url.clone()),
-            model: provider.model.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(SessionSearchTool {
-            storage: state.storage.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(LspSymbolsTool {
-            rootfs_dir: state.proot.rootfs_dir.clone(),
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(BrowserFetchTool {
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(McpCallTool {
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(AskUserTool {
-            app: app.clone(),
-            telemetry: state.telemetry.clone(),
-        }));
-        reg(&mut agent, &state.trace, Arc::new(TraceTool {
-            trace: state.trace.clone(),
-            app,
-            telemetry: state.telemetry.clone(),
-        }));
-        *guard = Some(crate::AgentState { agent, signature });
-    }
-
     let entry = guard
         .as_mut()
         .ok_or_else(|| "Agente no inicializado".to_string())?;
     entry.agent.push_user_message(message);
     entry.agent.run_turn().await.map_err(|e| e.to_string())
+}
+
+/// Envía un mensaje al agente y transmite la respuesta token a token por el evento
+/// `agent-delta`. Si el proveedor no soporta streaming, cae de vuelta a `agent_chat`.
+#[tauri::command]
+pub async fn agent_chat_stream(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message: String,
+) -> Result<String, String> {
+    // Asegura que el agente está inicializado con el proveedor actual.
+    let settings = state.settings.lock().await.clone();
+    let provider = settings.active_provider();
+    if provider.api_key.trim().is_empty() && !provider.base_url.contains("127.0.0.1") {
+        return Err(format!(
+            "Configura la API key de {} en la pestaña Ajustes.",
+            provider.name
+        ));
+    }
+    ensure_agent(&app, &state, &settings, &provider).await?;
+
+    let mut guard = state.agent.lock().await;
+    let entry = guard
+        .as_mut()
+        .ok_or_else(|| "Agente no inicializado".to_string())?;
+    entry.agent.push_user_message(message);
+
+    let app_for_delta = app.clone();
+    let streamed = entry
+        .agent
+        .run_turn_streaming(move |chunk| {
+            let _ = app_for_delta.emit("agent-delta", json!({ "delta": chunk }));
+        })
+        .await;
+
+    match streamed {
+        Ok(text) => {
+            let _ = app.emit("agent-delta", json!({ "done": true, "text": &text }));
+            Ok(text)
+        }
+        Err(err) => {
+            // Fallback sin streaming (proveedores que no implementan SSE correctamente).
+            let _ = app.emit("agent-delta", json!({ "reset": true, "error": err.to_string() }));
+            entry.agent.run_turn().await.map_err(|e| e.to_string())
+        }
+    }
 }
 
 /// Olvida la conversación actual (el siguiente mensaje empieza de cero).

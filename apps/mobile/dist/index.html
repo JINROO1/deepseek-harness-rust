@@ -300,6 +300,7 @@
     const listen = (ev, cb) => tauri?.event?.listen ? tauri.event.listen(ev, cb) : Promise.resolve(() => {});
 
     let activePendingMsg = null;
+    let streamedText = '';
 
     function stripAnsi(str) {
       return str.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g, '');
@@ -390,6 +391,31 @@
           const icon = p.status === 'running' ? '⚙' : p.status === 'done' ? '✓' : '✕';
           activePendingMsg.textContent = `${icon} ${p.tool || 'herramienta'}: ${p.detail || ''}`;
         });
+        await listen('agent-delta', e => {
+          const p = e.payload || {};
+          if (!activePendingMsg) return;
+          if (p.reset) {
+            activePendingMsg.textContent = 'Reintentando sin streaming…';
+            streamedText = '';
+            return;
+          }
+          if (p.delta) {
+            if (!streamedText) activePendingMsg.textContent = '';
+            streamedText += String(p.delta);
+            activePendingMsg.textContent = streamedText;
+            const log = document.getElementById('chat-log');
+            log.scrollTop = log.scrollHeight;
+          }
+        });
+        await listen('agent-ask', async e => {
+          const p = e.payload || {};
+          const options = (p.options || ['Sí', 'No']).join(' / ');
+          const answer = prompt(`${p.question}\n(${options})`, (p.options || ['Sí'])[0]);
+          if (answer !== null) {
+            await invoke('answer_interaction', { promptId: String(p.id || ''), selected: answer }).catch(() => {});
+            appendMsg('system', `Respuesta: ${answer}`);
+          }
+        });
         await listen('pty-exit', () => {
           ptyConnected = false;
           document.getElementById('term-toggle').textContent = 'Conectar';
@@ -446,14 +472,21 @@
       const pending = appendMsg('assistant', 'Pensando…', false);
       activePendingMsg = pending;
       btn.disabled = true;
+      streamedText = '';
       try {
-        const reply = await invoke('agent_chat', { message: text });
+        let reply;
+        try {
+          reply = await invoke('agent_chat_stream', { message: text });
+        } catch (streamErr) {
+          reply = await invoke('agent_chat', { message: text });
+        }
         pending.textContent = reply || '(respuesta vacía)';
         saveChatHistory();
       } catch (err) {
         pending.textContent = 'Error: ' + err;
       } finally {
         activePendingMsg = null;
+        streamedText = '';
         btn.disabled = false;
       }
     }
