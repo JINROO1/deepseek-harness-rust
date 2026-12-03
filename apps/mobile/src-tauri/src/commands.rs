@@ -744,6 +744,69 @@ impl Tool for JobListTool {
     }
 }
 
+struct DeliverableSaveTool {
+    deliverables_dir: PathBuf,
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for DeliverableSaveTool {
+    fn name(&self) -> &str {
+        "deliverable_save"
+    }
+    fn description(&self) -> &str {
+        "Guarda un entregable final (informe, código, resumen) en el directorio de entregables de la app."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "filename": { "type": "string" },
+                "content": { "type": "string" }
+            },
+            "required": ["filename", "content"]
+        })
+    }
+    async fn execute(&self, args: Value) -> dsh_core::Result<Value> {
+        let started = std::time::Instant::now();
+        let filename = args["filename"].as_str().ok_or_else(|| DshError::ToolError("Falta 'filename'".into()))?;
+        let content = args["content"].as_str().ok_or_else(|| DshError::ToolError("Falta 'content'".into()))?;
+        let safe_name = filename.replace(['/', '\\'], "_");
+        let _ = self.app.emit("agent-tool", json!({ "tool": "deliverable_save", "status": "running", "detail": &safe_name }));
+        std::fs::create_dir_all(&self.deliverables_dir).map_err(DshError::Io)?;
+        let path = self.deliverables_dir.join(&safe_name);
+        std::fs::write(&path, content).map_err(DshError::Io)?;
+        self.telemetry.record_tool_call(started.elapsed().as_millis() as u64, true).await;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "deliverable_save", "status": "done", "detail": &safe_name }));
+        Ok(json!({ "ok": true, "path": path.display().to_string() }))
+    }
+}
+
+struct TelemetryTool {
+    app: AppHandle,
+    telemetry: Telemetry,
+}
+
+#[async_trait::async_trait]
+impl Tool for TelemetryTool {
+    fn name(&self) -> &str {
+        "telemetry_snapshot"
+    }
+    fn description(&self) -> &str {
+        "Devuelve las métricas actuales de peticiones LLM, llamadas a herramientas y errores."
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({ "type": "object", "properties": {} })
+    }
+    async fn execute(&self, _args: Value) -> dsh_core::Result<Value> {
+        let _ = self.app.emit("agent-tool", json!({ "tool": "telemetry_snapshot", "status": "running", "detail": "metrics" }));
+        let snap = self.telemetry.snapshot().await;
+        let _ = self.app.emit("agent-tool", json!({ "tool": "telemetry_snapshot", "status": "done", "detail": "metrics" }));
+        Ok(serde_json::to_value(snap).unwrap_or_else(|_| json!({})))
+    }
+}
+
 /// Envía un mensaje al agente (proveedor activo) y devuelve la respuesta.
 #[tauri::command]
 pub async fn agent_chat(
