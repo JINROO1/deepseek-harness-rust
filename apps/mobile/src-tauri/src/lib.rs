@@ -9,6 +9,7 @@ use crate::settings::Settings;
 use dsh_agent::Agent;
 use dsh_plugin_host::PluginHost;
 use dsh_proot::ProotConfig;
+use dsh_telemetry::Telemetry;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
 use tauri::Manager;
@@ -28,6 +29,7 @@ pub struct AppState {
     pub settings: Arc<Mutex<Settings>>,
     pub agent: Arc<Mutex<Option<AgentState>>>,
     pub pty: Arc<StdMutex<Option<PtyHandle>>>,
+    pub telemetry: Telemetry,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -88,6 +90,7 @@ pub fn run() {
                 settings: Arc::new(Mutex::new(loaded_settings)),
                 agent: Arc::new(Mutex::new(None)),
                 pty: Arc::new(StdMutex::new(None)),
+                telemetry: Telemetry::new(),
             });
             Ok(())
         })
@@ -104,6 +107,7 @@ pub fn run() {
             commands::save_settings,
             commands::agent_chat,
             commands::agent_reset,
+            commands::get_telemetry,
             pty::pty_open,
             pty::pty_write,
             pty::pty_resize,
