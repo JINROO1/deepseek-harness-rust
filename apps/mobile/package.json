@@ -1,5 +1,13 @@
 {
   "name": "dsh-mobile",
   "version": "0.1.0",
-  "private": true
+  "private": true,
+  "scripts": {
+    "tauri": "tauri",
+    "android:init": "tauri android init --ci",
+    "android:build": "tauri android build --target aarch64 --debug --apk --ci"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
 }

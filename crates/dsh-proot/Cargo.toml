@@ -5,6 +5,14 @@ edition.workspace = true
 
 [dependencies]
 dsh-core = { path = "../dsh-core" }
-portable-pty = "0.8"
 serde.workspace = true
 tokio.workspace = true
+
+# `portable-pty` arrastra `serial` -> `serial-unix` -> `termios 0.2`, y `termios 0.2`
+# no tiene soporte para Android (sólo se añadió en 0.3). En Android el PTY se
+# implementa con `openpty(3)` + `libc` (ver `spawn_pty`).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+portable-pty = "0.8"
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"

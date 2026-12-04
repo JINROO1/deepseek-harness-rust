@@ -1,4 +1,6 @@
 /target/
 /apps/mobile/src-tauri/assets/rootfs/
+/artifacts/
+node_modules/
 *.db
 .DS_Store

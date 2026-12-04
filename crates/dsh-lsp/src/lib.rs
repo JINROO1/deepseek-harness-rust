@@ -1,21 +1,40 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LspDiagnostic {
-    pub file: String,
-    pub line: u32,
-    pub message: String,
-    pub severity: String,
+pub struct LspRequest {
+    pub jsonrpc: String,
+    pub id: u64,
+    pub method: String,
+    pub params: Value,
 }
 
-pub struct LspClient {
-    pub server_cmd: String,
-}
-
-impl LspClient {
-    pub fn new(server_cmd: impl Into<String>) -> Self {
+impl LspRequest {
+    pub fn new(id: u64, method: impl Into<String>, params: Value) -> Self {
         Self {
-            server_cmd: server_cmd.into(),
+            jsonrpc: "2.0".to_string(),
+            id,
+            method: method.into(),
+            params,
         }
+    }
+
+    /// Codifica la petición con cabecera `Content-Length` según la especificación LSP.
+    pub fn encode_frame(&self) -> serde_json::Result<String> {
+        let body = serde_json::to_string(self)?;
+        Ok(format!("Content-Length: {}\r\n\r\n{}", body.len(), body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_lsp_frame() {
+        let req = LspRequest::new(1, "initialize", serde_json::json!({}));
+        let frame = req.encode_frame().unwrap();
+        assert!(frame.starts_with("Content-Length: "));
+        assert!(frame.contains("\"method\":\"initialize\""));
     }
 }
